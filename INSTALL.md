@@ -108,9 +108,30 @@ Restart `smokemon-hub` after changing those settings. An unset
 `SMOKEMON_ENROLL_ARCHIVE` disables the download and enrollment routes.
 Previously enrolled nodes can continue sending data.
 
-**For each group**, run `sudo smoke-invite` on the hub. By default one code
-admits ten nodes within 60 minutes. For a smaller group with a site label,
-run `sudo smoke-invite --uses 5 --minutes 30 --site west`.
+**To issue codes in the private dashboard**, set the optional
+`SMOKEMON_WEB_INVITE_ORIGINS` in the same hub environment file and restart
+`smokemon-hub`. List the exact HTTP origins people use to open the dashboard.
+Include the port and omit paths, fragments and wildcards.
+
+```text
+SMOKEMON_WEB_INVITE_ORIGINS=http://monitor:8765,http://100.80.90.10:8765
+```
+
+Anyone who can reach the private dashboard can then issue codes without
+signing in. Enable this only on a trusted network. Leave the setting empty
+to keep code generation on the hub CLI. This setting is independent of
+incident-management permissions.
+
+**For each group**, open **Overview** or **Sites & nodes** and select
+**+ Add nodes**. Set a node limit, duration and optional site, then choose
+**Generate code**. Use **Copy command** to get the installation command and
+**Copy code** when the terminal prompts. The code is shown only in this dialog.
+Closing it clears the displayed value and leaves the code valid until its
+deadline or usage limit. Generating another code preserves existing ones.
+
+You can also run `sudo smoke-invite` on the hub. Both methods default to
+ten nodes within 60 minutes. For a smaller group with a site label, run
+`sudo smoke-invite --uses 5 --minutes 30 --site west`.
 
 **On each node**, paste the printed command in an interactive terminal and
 enter the same code at the hidden prompt. For the example address above,
@@ -261,6 +282,7 @@ hub (smokemon.hub)
   SMOKEMON_HUB_BIND        listen address (module default 0.0.0.0, set a private interface)
   SMOKEMON_PUBLIC_URL      base URL for incident links in alerts (optional)
   SMOKEMON_ENROLL_ARCHIVE  absolute .pyz path to enable group enrollment (off by default)
+  SMOKEMON_WEB_INVITE_ORIGINS  comma-separated private dashboard origins for issuing codes (default empty)
   SMOKEMON_OPERATOR_TOKEN  separate secret for operator actions (unset disables actions)
   SMOKEMON_HUB_PORT        port                   (default 8765)
   SMOKEMON_HUB_SECRET      shared secret          (must match the nodes)

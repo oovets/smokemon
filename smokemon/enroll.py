@@ -1,4 +1,4 @@
-"""Opt-in node installation. Only the local administrator can issue an invite.
+"""Opt-in node installation with CLI and optional private dashboard invitations.
 
 Nodes generate and keep their own credentials. The hub stores only digests
 of high-entropy grants and node keys. The enrollment endpoint returns no key.
@@ -67,18 +67,29 @@ def download(script: bool) -> bytes:
             .replace("__NODE_UNIT__", unit)).encode()
 
 
-def issue(conn, uses: int = 10, minutes: int = 60, site: str = "") -> str:
-    if not 1 <= uses <= 100 or not 1 <= minutes <= 1440:
+def install_command(url: str) -> str:
+    """The URL comes from validated server settings, never request headers."""
+    bind = "" if ipaddress.IPv4Address(urlsplit(url).hostname).is_loopback else " --interface tailscale0"
+    return f"curl -qfsS --noproxy '*'{bind} {url}/install | sudo bash"
+
+
+def issue_grant(conn, uses: int = 10, minutes: int = 60, site: str = "") -> tuple[str, float]:
+    if type(uses) is not int or type(minutes) is not int or not 1 <= uses <= 100 or not 1 <= minutes <= 1440:
         raise ValueError("Choose 1–100 nodes and 1–1440 minutes.")
-    if (len(site) > 80 or not site.isprintable() or site != site.strip()
+    if (not isinstance(site, str) or len(site) > 80 or not site.isprintable() or site != site.strip()
             or any(c in site for c in "\"'\\")):
         raise ValueError("Choose a single-line site name without quotes or backslashes.")
     code = secrets.token_urlsafe(16)
     now = time.time()
+    expires = now + 60 * minutes
     with conn:
         conn.execute("DELETE FROM node_invites WHERE expires<=? OR remaining<=0", (now,))
-        conn.execute("INSERT INTO node_invites VALUES(?,?,?,?)", (_digest(code), now + 60 * minutes, uses, site))
-    return code
+        conn.execute("INSERT INTO node_invites VALUES(?,?,?,?)", (_digest(code), expires, uses, site))
+    return code, expires
+
+
+def issue(conn, uses: int = 10, minutes: int = 60, site: str = "") -> str:
+    return issue_grant(conn, uses, minutes, site)[0]
 
 
 def revoke(conn, node: str) -> bool:
@@ -161,11 +172,9 @@ def main() -> int:
             else:
                 if not enabled(url, archive) or env.get("SMOKEMON_HUB_SECRET", config.HUB_SECRET) in ("", "changeme"):
                     parser.error("Check SMOKEMON_PUBLIC_URL, SMOKEMON_ENROLL_ARCHIVE and the hub secret first.")
-                code = issue(conn, args.uses, args.minutes, args.site)
-                expiry = conn.execute("SELECT expires FROM node_invites WHERE digest=?", (_digest(code),)).fetchone()[0]
+                code, expiry = issue_grant(conn, args.uses, args.minutes, args.site)
                 print(f"Up to {args.uses} new Linux nodes until {datetime.fromtimestamp(expiry).astimezone():%Y-%m-%d %H:%M:%S %Z}")
-                bind = "" if ipaddress.IPv4Address(urlsplit(url).hostname).is_loopback else " --interface tailscale0"
-                print(f"curl -qfsS --noproxy '*'{bind} {url}/install | sudo bash")
+                print(install_command(url))
                 print(f"Paste this code at the hidden prompt\n{code}")
     except (ValueError, sqlite3.Error) as exc:
         parser.error(str(exc))

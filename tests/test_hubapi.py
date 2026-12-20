@@ -348,7 +348,8 @@ def test_dashboard_references_only_endpoints_that_exist():
 
     html = hubapi.dashboard_html()
     used = set(re.findall(r'["`/](/api/[a-z-]+)', html))
-    served = set(re.findall(r'u\.path == "(/api/[a-z-]+)"', Path(hub.__file__).read_text()))
+    # Exact POST routes compare the raw self.path to reject query parameters.
+    served = set(re.findall(r'(?:u|self)\.path == "(/api/[a-z-]+)"', Path(hub.__file__).read_text()))
     assert used, "no API calls found in the dashboard -- the regex probably stopped matching"
     assert used <= served, f"dashboard calls endpoints the hub does not serve: {used - served}"
 

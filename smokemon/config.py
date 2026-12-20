@@ -319,6 +319,7 @@ HUB_PRUNE_BATCH = max(1, min(10000, _i("SMOKEMON_HUB_PRUNE_BATCH", "1000")))
 HUB_PRUNE_INTERVAL = max(5.0, _f("SMOKEMON_HUB_PRUNE_INTERVAL", "60"))
 PUBLIC_URL = os.environ.get("SMOKEMON_PUBLIC_URL", "").strip().rstrip("/")
 ENROLL_ARCHIVE = os.environ.get("SMOKEMON_ENROLL_ARCHIVE", "").strip()
+WEB_INVITE_ORIGINS = frozenset(s.lower().rstrip("/") for s in _list("SMOKEMON_WEB_INVITE_ORIGINS", ""))
 OPERATOR_TOKEN = os.environ.get("SMOKEMON_OPERATOR_TOKEN", "")
 
 # Retention / pruning of the node DB (run `python -m smokemon.prune`, e.g. from a daily timer).

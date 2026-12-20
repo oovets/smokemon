@@ -38,13 +38,14 @@ def request_hub(hub_conn, hub_db, tmp_path, monkeypatch):
         monkeypatch.setattr(hub, "_ro_conn", ro)
         monkeypatch.setattr(config, "PUBLIC_URL", f"http://127.0.0.1:{server.server_port}")
 
-        def send(path, payload=None, headers=None):
+        def send(path, payload=None, headers=None, *, include_headers=False):
             with closing(HTTPConnection(*server.server_address, timeout=5)) as client:
                 body = json.dumps(payload).encode() if payload is not None else None
                 options = {"Content-Type": "application/json", **(headers or {})}
                 client.request("POST" if body else "GET", path, body, options)
                 response = client.getresponse()
-                return response.status, response.read()
+                result = response.status, response.read()
+                return (*result, response.headers) if include_headers else result
 
         thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
         thread.start()
@@ -178,3 +179,69 @@ def test_shipper_acknowledgement_and_revocation(request_hub, hub_conn, monkeypat
         assert ship.drain(node, [(url, key)]) == 0
         assert ship._last(node, config.hub_dest(url), "heartbeats") == 1
         assert hub_conn.execute("SELECT COUNT(*) FROM heartbeats").fetchone() == (1,)
+
+
+def test_web_invites_require_explicit_private_origin_and_json_post(request_hub, hub_conn, monkeypatch):
+    url = config.PUBLIC_URL
+    headers = {"Origin": url, "X-Smokemon-Action": "invite"}
+    monkeypatch.setattr(config, "WEB_INVITE_ORIGINS", frozenset())
+    assert not json.loads(request_hub("/api/overview")[1])["can_invite"]
+    assert request_hub("/api/invites", {}, headers)[0] == 404
+
+    monkeypatch.setattr(config, "WEB_INVITE_ORIGINS", {url, "http://alias:8765"})
+    assert json.loads(request_hub("/api/overview")[1])["can_invite"]
+    assert request_hub("/api/invites")[0] == 404
+    assert request_hub("/api/invites?uses=10", {}, headers)[0] == 404
+    assert request_hub("/api/invites", {}, {"Origin": url})[0] == 403
+    assert request_hub("/api/invites", {}, {"X-Smokemon-Action": "invite"})[0] == 403
+    for changes in ({"Origin": "null"}, {"Origin": "http://alias:8765"}, {"Origin": "https://other.invalid"},
+                    {"Content-Type": "text/plain"}, {"X-Smokemon-Action": "other"}):
+        assert request_hub("/api/invites", {}, headers | changes)[0] == 403
+    forged = {"Host": "other.invalid", "Origin": "http://other.invalid"}
+    assert not json.loads(request_hub("/api/overview", headers=forged)[1])["can_invite"]
+    assert request_hub("/api/invites", {}, headers | forged)[0] == 404
+    monkeypatch.setattr(config, "ENROLL_ARCHIVE", "")
+    assert not json.loads(request_hub("/api/overview")[1])["can_invite"]
+    assert request_hub("/api/invites", {}, headers)[0] == 404
+    assert hub_conn.execute("SELECT COUNT(*) FROM node_invites").fetchone()[0] == 0
+
+
+def test_web_invite_matches_cli_enrolls_and_is_never_cached(request_hub, hub_conn, monkeypatch):
+    origin = "http://alias:8765"
+    headers = {"Host": "alias:8765", "Origin": origin, "X-Smokemon-Action": "invite"}
+    monkeypatch.setattr(config, "WEB_INVITE_ORIGINS", {origin})
+    monkeypatch.setattr(config, "OPERATOR_TOKEN", "")
+    older = enroll.issue(hub_conn, uses=1)
+    assert request_hub("/", headers=headers, include_headers=True)[2]["X-Frame-Options"] == "SAMEORIGIN"
+    before = time.time()
+    params = {"uses": 1, "minutes": 5, "site": "Södra kontoret"}
+    status, raw, response = request_hub("/api/invites", params, headers, include_headers=True)
+    data = json.loads(raw)
+    assert response["Cache-Control"] == "no-store"
+    assert status == 200 and data["ok"]
+    assert params.items() <= data.items()
+    assert before + 300 <= data["expires"] <= time.time() + 300
+    assert data["command"] == enroll.install_command(config.PUBLIC_URL)
+    assert config.HUB_SECRET not in data["command"] and data["code"] not in data["command"]
+    assert "alias" not in data["command"] and older.encode() not in raw
+    for path in ("/", "/api/overview", "/install", "/api/fleet"):
+        assert data["code"].encode() not in request_hub(path, headers=headers)[1]
+    claim = {"node": "laptop", "code": data["code"], "key": _key()}
+    status, reply = request_hub("/api/enroll", claim)
+    assert status == 200 and json.loads(reply)["site"] == params["site"]
+    next_node = {"node": "tablet", "code": data["code"], "key": _key()}
+    assert request_hub("/api/enroll", next_node)[0] == 401
+    assert request_hub("/api/enroll", next_node | {"code": older})[0] == 200
+    default = json.loads(request_hub("/api/invites", {}, headers)[1])
+    assert default["uses"] == 10 and default["minutes"] == 60 and default["site"] == ""
+
+
+def test_web_invite_validation_leaves_no_grant(request_hub, hub_conn, monkeypatch):
+    headers = {"Origin": config.PUBLIC_URL, "X-Smokemon-Action": "invite"}
+    monkeypatch.setattr(config, "WEB_INVITE_ORIGINS", {config.PUBLIC_URL})
+    for invalid in ({"minutes": True}, {"minutes": 1441}, {"minutes": 1.5}, {"uses": 0}, {"uses": 101},
+                    {"uses": "1"}, {"site": None}, {"site": "bad\nname"}, {"site": "a" * 81},
+                    {"command": "ignored"}, ["invalid"]):
+        assert request_hub("/api/invites", invalid, headers)[0] == 400
+    assert request_hub("/api/invites", {"site": "a" * 2048}, headers)[0] == 413
+    assert hub_conn.execute("SELECT COUNT(*) FROM node_invites").fetchone()[0] == 0

@@ -255,6 +255,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            if content_type.startswith("text/html") and config.WEB_INVITE_ORIGINS:
+                self.send_header("X-Frame-Options", "SAMEORIGIN")
             if no_store:
                 self.send_header("Cache-Control", "no-store")  # always serve fresh html/css/png
             for k, v in (extra or {}).items():
@@ -284,6 +286,15 @@ class Handler(BaseHTTPRequestHandler):
     def _install_enabled(self):
         return (enroll.allowed_address(self.client_address[0]) and _ingest_secret() is not None
                 and enroll.enabled(config.PUBLIC_URL, config.ENROLL_ARCHIVE))
+
+    def _invite_origin(self) -> str | None:
+        # All viewers on an enabled private dashboard can create grants. Check
+        # the configured Host independently of Origin to exclude DNS rebinding.
+        hosts = self.headers.get_all("Host", [])
+        if len(hosts) != 1 or not config.WEB_INVITE_ORIGINS or not self._install_enabled():
+            return None
+        origin = "http://" + hosts[0].lower()
+        return origin if origin in config.WEB_INVITE_ORIGINS else None
 
     def _do_get(self) -> None:
         """Read-only S2/S3 surfaces. Reads go through a dedicated read-only connection under
@@ -321,7 +332,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, _ro_call(storage.diagnostics))
             if u.path == "/api/overview":
                 data = _cached("overview",lambda: _ro_call(hubapi.overview), ttl=3)
-                return self._send(200, {**data, "can_operate":bool(config.OPERATOR_TOKEN)})
+                return self._send(200, {**data, "can_operate": bool(config.OPERATOR_TOKEN),
+                                        "can_invite": self._invite_origin() is not None})
             if u.path == "/api/trends":
                 node = qs.get("node",[""])[0]
                 if not node:
@@ -394,8 +406,42 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             _request_sem.release()
 
+    def _create_invite(self) -> None:
+        origin = self._invite_origin()
+        if not origin:
+            return self._send(404, {"error": "Web invitations are disabled for this dashboard."})
+        if (self.headers.get_all("Origin") != [origin]
+                or self.headers.get_all("X-Smokemon-Action") != ["invite"]
+                or self.headers.get_content_type() != "application/json"):
+            return self._send(403, {"error": "Generate the code from this dashboard."})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 2048:
+                return self._send(413, {"error": "Invalid invitation length."})
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict) or data.keys() - {"uses", "minutes", "site"}:
+                return self._send(400, {"error": "Invalid invitation options."})
+            uses, minutes, site = data.get("uses", 10), data.get("minutes", 60), data.get("site", "")
+            command = enroll.install_command(config.PUBLIC_URL)
+            with _lock:
+                code, expires = enroll.issue_grant(_conn, uses, minutes, site)
+        except (json.JSONDecodeError, UnicodeError, RecursionError):
+            return self._send(400, {"error": "Invalid invitation request."})
+        except ValueError:
+            return self._send(400, {"error": "Check node count, duration and site name."})
+        except _CLIENT_GONE:
+            return None
+        except Exception:
+            return self._send(503, {"error": "Could not create an installation code."})
+        # Never put codes in a GET, shared dashboard cache, URL or log.
+        payload = {"ok": True, "code": code, "command": command, "expires": expires,
+                   "uses": uses, "minutes": minutes, "site": site}
+        self._write(200, json.dumps(payload).encode(), "application/json", no_store=True)
+
     def _do_post(self) -> None:
         u = urlparse(self.path)
+        if self.path == "/api/invites":
+            return self._create_invite()
         if self.path == "/api/enroll":
             if not self._install_enabled():
                 return self._send(404, {"error": "not found"})

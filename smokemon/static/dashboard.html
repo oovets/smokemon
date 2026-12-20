@@ -181,6 +181,34 @@ form{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}form input{flex:1 1 155px
 .case .actions{margin-top:12px;gap:18px}
 details>summary{color:var(--accent)}
 #selected-node details{margin-top:12px}
+
+/* Group installation */
+#invite{width:min(544px,calc(100% - 24px));margin:auto;color:var(--fg);padding:22px;
+  background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 24px 80px #0006}
+#invite::backdrop{background:#03070dc9}
+#invite [hidden]{display:none}
+#invite .title-row{margin-bottom:6px}
+#invite p{margin:0 0 14px}
+#invite small{color:var(--dim);font-size:13px;font-weight:400}
+#invite label{display:block;min-width:0;font-weight:550}
+#invite input,#invite textarea{display:block;width:100%;margin-top:6px;font-weight:400}
+#invite-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:18px 0 0}
+#invite-form .wide{grid-column:1/-1}
+#invite .actions{justify-content:flex-end;margin-top:8px}
+#invite-error:empty{display:none}
+#invite-summary{overflow-wrap:anywhere;color:var(--accent)}
+#invite-result .title-row{margin-top:16px}
+#invite-result .title-row button{font-size:13px;padding:5px 10px}
+#invite-result input,#invite-result textarea{font:13px/1.6 ui-monospace,monospace;background:var(--bg);resize:none}
+#invite-result #invite-code{font-size:16px;letter-spacing:.03em}
+#invite-copy-status{flex:1;font-size:13px}
+@media(max-width:560px){
+  #invite{padding:16px}
+  #invite-command{height:7.7em}
+  #invite-form input{font-size:16px}
+  #invite-result #invite-code{font-size:14px}
+  #v-overview .title-row .muted{display:none}
+}
 </style></head>
 <body>
 
@@ -208,7 +236,12 @@ details>summary{color:var(--accent)}
 <main>
   <div id="failure" role="alert"></div>
   <section id="v-overview" class="on">
-    <div class="title-row"><h2>Fleet overview</h2><span class="muted">Live status across all sites</span></div>
+    <div class="title-row">
+      <h2>Fleet overview</h2>
+      <div class="flex"><span class="muted">Live status across all sites</span>
+        <button class="primary" data-invite aria-haspopup="dialog" hidden><span aria-hidden="true">+</span> Add nodes</button>
+      </div>
+    </div>
     <div id="summary" class="stats"></div>
     <div id="coverage"></div>
     <h2 class="panel-title">Needs attention</h2>
@@ -227,7 +260,12 @@ details>summary{color:var(--accent)}
     <input class="filter" id="hist-filter" aria-label="Filter history on this page" placeholder="Filter this page by site, node, target or signal">
     <div id="hist-wrap"></div><div class="pager" id="hist-page"></div>
   </section>
-  <section id="v-fleet"><h2>Sites &amp; nodes</h2><div id="fleet-full"></div></section>
+  <section id="v-fleet">
+    <div class="title-row"><h2>Sites &amp; nodes</h2>
+      <button class="primary" data-invite aria-haspopup="dialog" hidden><span aria-hidden="true">+</span> Add nodes</button>
+    </div>
+    <div id="fleet-full"></div>
+  </section>
   <section id="v-trends">
     <div class="title-row"><h2>Heartbeat trends</h2><div class="flex">
       <select id="trend-node" aria-label="Node"></select>
@@ -239,6 +277,37 @@ details>summary{color:var(--accent)}
   <section id="v-health"><h2>Monitoring health</h2><div id="storage"></div></section>
 </main>
 <div id="detail" role="dialog" aria-modal="true" aria-label="Incident detail" hidden><div class="card" id="detail-card"></div></div>
+<dialog id="invite" aria-labelledby="invite-title">
+  <div class="title-row">
+    <h2 id="invite-title">Add Linux nodes</h2>
+    <button id="invite-close" type="button" aria-label="Close installation">×</button>
+  </div>
+  <form id="invite-form" autocomplete="off" method="dialog">
+    <div class="wide muted">Use one code for a group of Linux machines running systemd and Tailscale. Each node gets its own key.</div>
+    <label>Node limit<input type="number" name="uses" min="1" max="100" value="10" required autofocus></label>
+    <label>Valid for <small>(minutes)</small><input type="number" name="minutes" min="1" max="1440" value="60" required></label>
+    <label class="wide">Site <small>(optional)</small><input name="site" maxlength="80" placeholder="e.g. Stockholm"></label>
+    <div id="invite-error" class="wide bad" role="alert"></div>
+    <div class="actions wide"><button id="invite-generate" class="primary">Generate code</button></div>
+  </form>
+  <div id="invite-result" hidden>
+    <p id="invite-summary"></p>
+    <div class="title-row"><label for="invite-command">1. Run on each node</label>
+      <button data-copy="invite-command">Copy command</button>
+    </div>
+    <textarea id="invite-command" rows="2" readonly spellcheck="false" autocomplete="off"></textarea>
+    <div class="title-row"><label for="invite-code">2. Paste at the prompt</label>
+      <button data-copy="invite-code">Copy code</button>
+    </div>
+    <input id="invite-code" readonly spellcheck="false" autocomplete="off">
+    <p><small>The terminal hides your input. Wait for OK and a link to the node.</small></p>
+    <small>Keep this code private. Once you close this window, you can't view it again.</small>
+    <div class="actions">
+      <span id="invite-copy-status" role="status"></span>
+      <button class="primary" id="invite-done">Done</button>
+    </div>
+  </div>
+</dialog>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
@@ -297,6 +366,8 @@ function coverage(n) {
   return esc(issues.join(" · "));
 }
 function renderOverview() {
+  for (const button of document.querySelectorAll("[data-invite]")) button.hidden = !overview.can_invite;
+  if (!overview.can_invite && invite.open) invite.close();
   const live = fleet.filter(n => n.liveness === "live").length;
   const uncertain = fleet.filter(n => n.coverage !== "ok" || n.unknown_incidents);
   const known = fleet.filter(n => n.liveness === "live").reduce((k,n) => k+n.open_incidents,0);
@@ -305,7 +376,7 @@ function renderOverview() {
   $("#sum-nodes").classList.toggle("bad",live !== fleet.length);
   $("#sum-open").textContent = `${known} open`;
   const orphans = overview.orphan_samples;
-  $("#sum-trust").innerHTML = `<a href="#health">${orphans ? orphans + " unmatched samples" : overview.can_operate ? "Operator mode" : "Read only"}</a>`;
+  $("#sum-trust").innerHTML = `<a href="#health">${orphans ? orphans + " unmatched samples" : overview.can_operate ? "Operator mode" : overview.can_invite ? "Monitoring" : "Read only"}</a>`;
   $("#sum-age").textContent = "Updated " + clock(overview.until);
   $("#summary").innerHTML = stat("Reporting",live+" / "+fleet.length,"Recent heartbeat")
     + stat("Problems",problems.length+(overview.truncated ? "+" : ""),"Grouped by onset and scope")
@@ -844,8 +915,97 @@ async function loadTrends(id) {
     <div class="frame">${data.recurring.map(r=>`<p>${tag(r.count+"×")} ${esc(r.signal)} ${esc(r.entity)} · latest ${clock(r.last)}</p>`).join("") || "No openings in this window."}</div>`;
 }
 
+// Keep the code in the dialog only. Automatic dashboard refreshes leave the
+// dialog in place. A late response cannot fill a newly opened dialog.
+const invite = $("#invite"), inviteForm = $("#invite-form");
+let inviteRequest, inviteExpiry;
+function clearInvite() {
+  inviteRequest?.abort();
+  clearTimeout(inviteExpiry);
+  inviteForm.reset();
+  inviteForm.hidden = false;
+  $("#invite-generate").disabled = false;
+  $("#invite-generate").textContent = "Generate code";
+  $("#invite-result").hidden = true;
+  for (const id of ["#invite-code","#invite-command"]) $(id).value = "";
+  for (const id of ["#invite-copy-status","#invite-summary","#invite-error"]) $(id).textContent = "";
+}
+for (const button of document.querySelectorAll("[data-invite]")) {
+  button.onclick = () => { if (overview.can_invite) invite.showModal(); };
+}
+$("#invite-close").onclick = $("#invite-done").onclick = () => invite.close();
+invite.onclose = clearInvite;
+window.addEventListener("pagehide",()=>{
+  if (invite.open) { invite.close(); clearInvite(); }
+});
+inviteForm.onsubmit = async e => {
+  e.preventDefault();
+  const submit = $("#invite-generate"), error = $("#invite-error");
+  if (submit.disabled || !invite.open || !overview.can_invite) return;
+  submit.disabled = true;
+  submit.textContent = "Generating…";
+  error.textContent = "";
+  const fields = inviteForm.elements;
+  const request = inviteRequest = new AbortController();
+  try {
+    const r = await fetch("/api/invites", {
+      method:"POST", cache:"no-store", signal:request.signal, redirect:"error",
+      headers:{"Content-Type":"application/json","X-Smokemon-Action":"invite"},
+      body:JSON.stringify({uses:fields.uses.valueAsNumber, minutes:fields.minutes.valueAsNumber, site:fields.site.value.trim()})
+    });
+    const data = await r.json();
+    if (!invite.open || request.signal.aborted) return;
+    if (!r.ok || !data.ok || !data.code || !data.command || !Number.isFinite(data.expires)) {
+      error.textContent = data.error || "Could not generate an installation code.";
+      return;
+    }
+    $("#invite-summary").textContent = (data.site ? data.site+" · " : "") + "Up to "+data.uses+
+      (data.uses===1 ? " node" : " nodes")+" · Expires "+exactTime(data.expires);
+    $("#invite-command").value = data.command;
+    $("#invite-code").value = data.code;
+    inviteForm.hidden = true;
+    $("#invite-result").hidden = false;
+    invite.querySelector("[data-copy]").focus();
+    inviteExpiry = setTimeout(()=>{
+      clearInvite();
+      error.textContent = "This code has expired. Generate a new one to add more nodes.";
+      submit.focus();
+    },Math.max(0,data.expires*1000-Date.now()));
+  } catch {
+    if (!request.signal.aborted) error.textContent = "Could not reach the hub. Check the connection and try again.";
+  } finally {
+    if (!request.signal.aborted) {
+      submit.disabled = false;
+      submit.textContent = "Generate code";
+    }
+  }
+};
+for (const button of invite.querySelectorAll("[data-copy]")) {
+  button.onclick = async () => {
+    const field = document.getElementById(button.dataset.copy), status = $("#invite-copy-status");
+    const text = field.value;
+    if (!text) return;
+    let copied = false;
+    if (navigator.clipboard?.writeText) {
+      try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+    }
+    if (!invite.open || text !== field.value) return;
+    if (!copied) {
+      // Plain HTTP over Tailscale lacks the asynchronous clipboard API.
+      field.focus();
+      field.select();
+      try { copied = document.execCommand("copy"); } catch {}
+      if (copied) button.focus({preventScroll:true});
+    }
+    status.className = copied ? "ok" : "warn";
+    status.textContent = copied ? (field.id==="invite-code" ? "Code copied" : "Command copied")
+      : "Text selected. Press Ctrl+C or ⌘C, or choose Copy.";
+  };
+}
+
 let parentHash = "#overview";
 function route() {
+  if (invite.open) invite.close();
   const hash = location.hash.slice(1) || "overview";
   const [mode,encoded] = hash.split("=",2);
   let name = "";

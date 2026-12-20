@@ -72,6 +72,13 @@ flagging even where the trade-off is documented.
   only for its registered node. the hub stores digests of these keys and codes.
   do not include installation codes or private node settings in reports.
 
+- setting SMOKEMON_WEB_INVITE_ORIGINS enables code generation for all clients
+  that can reach the private dashboard. the origin and custom header checks
+  guard browser requests against cross-site form submission. they do not
+  authenticate the person or device. leave the setting empty on networks
+  where dashboard viewers should only read data. incident actions retain
+  their own token requirement.
+
 - sqlite wal on a shared host is readable by anything with file-system access. no row-level
   encryption is performed.
 ```
