@@ -162,10 +162,14 @@ def notes(conn, uid):
     ]
 
 
-def acknowledged(conn, uid):
+def acknowledged(conn, uid, until=None):
+    """Whether the latest ack/unack for `uid` is an ack; with `until`, only actions made by then."""
     if not enabled(conn):
         return False
-    row = conn.execute(
-        "SELECT action FROM operator_actions WHERE uid=? AND action IN ('ack','unack') ORDER BY id DESC LIMIT 1", (uid,)
-    ).fetchone()
+    sql = "SELECT action FROM operator_actions WHERE uid=? AND action IN ('ack','unack')"
+    params = [uid]
+    if until is not None:
+        sql += " AND ts<=?"
+        params.append(until)
+    row = conn.execute(sql + " ORDER BY id DESC LIMIT 1", params).fetchone()
     return bool(row and row[0] == "ack")
