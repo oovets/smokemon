@@ -47,6 +47,7 @@ from urllib.parse import urlsplit
 HUB = '__HUB_URL__'
 DIGEST = '__SHA256__'
 UNIT = r"""__NODE_UNIT__"""
+UPDATE_FILES = __UPDATE_FILES__
 SERVICE = "smokemon-desk"
 LOCK = Path("/run/smokemon-desk-install.lock")
 ENV = Path("/etc/smokemon-desk.env")
@@ -247,6 +248,11 @@ def main():
             if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", node):
                 sys.exit("Invalid hostname. Use --node UNIQUE_NAME.")
             install(node, args)
+        if UPDATE_FILES:
+            for dest, data in UPDATE_FILES.items():
+                publish(Path(dest), data, 0o644)
+            run("systemctl", "daemon-reload")
+            run("systemctl", "enable", "--now", "smokemon-update.timer")
         verify(node, since)
 
 

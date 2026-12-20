@@ -5,6 +5,7 @@ collector owns the node identity, timestamps, rules, database and destination.
 Silence never produces a heartbeat. All persistence happens off the router.
 """
 
+import http.client
 import ipaddress
 import json
 import math
@@ -12,9 +13,11 @@ import os
 import re
 import socket
 import time
+from contextlib import closing
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from . import __version__, baseline, config, core, detect, incidents, prune, schema, ship, signals
+from . import __version__, baseline, config, core, detect, enroll, incidents, prune, schema, ship, signals
 
 SOCKET = "/run/smokemon-openwrt/submit.sock"
 MAX_LINE = 4096
@@ -188,10 +191,49 @@ def record(conn, s: dict, prev: dict | None, now: float) -> None:
     conn.commit()
 
 
-def receive(client: socket.socket, conn, previous: dict | None) -> dict:
+def update_reply(line: bytes) -> bytes:
+    """Forward one fixed update query for this receiver. Never relay arbitrary response data."""
+    m = re.fullmatch(rb"UPDATE ([a-f0-9]{64})(?: ([a-f0-9]{32}) (updated|failed|rolled_back))?\n", line)
+    if not m or not re.fullmatch(r"http://[0-9.]+(?::[0-9]{1,5})?/ingest", config.HUB_URL):
+        raise ValueError("invalid update poll or hub")
+    hub = urlsplit(config.HUB_URL)
+    if not hub.hostname or not enroll.allowed_address(hub.hostname) or hub.port == 0:
+        raise ValueError("updates require a Tailscale or loopback address")
+    data = {"node": config.NODE, "kind": "openwrt", "current": m[1].decode("ascii")}
+    if m[2]:
+        data.update(id=m[2].decode("ascii"), result=m[3].decode("ascii"))
+    headers = {"Content-Type": "application/json", "X-Smokemon-Key": config.HUB_SECRET}
+    # The receiver and hub are on the same host. No proxy or redirects.
+    with closing(http.client.HTTPConnection(hub.hostname, hub.port, timeout=2)) as conn:
+        conn.request("POST", "/api/updates/poll", json.dumps(data).encode(), headers)
+        reply = conn.getresponse()
+        body = reply.read(1025)
+        if reply.status != 200 or len(body) > 1024:
+            raise ValueError("update poll rejected")
+    result = json.loads(body)
+    if not isinstance(result, dict) or result.get("ok") is not True or "job" not in result:
+        raise ValueError("invalid update reply")
+    job = result["job"]
+    if job is None:
+        return b"OK\n"
+    if (m[2] or not isinstance(job, dict)
+            or not isinstance(job.get("id"), str) or not re.fullmatch("[a-f0-9]{32}", job["id"])
+            or not isinstance(job.get("sha256"), str) or not re.fullmatch("[a-f0-9]{64}", job["sha256"])):
+        raise ValueError("invalid update job")
+    return f'JOB {job["id"]} {job["sha256"]}\n'.encode("ascii")
+
+
+def receive(client: socket.socket, conn, previous: dict | None, accepted: float = -math.inf) -> dict | None:
     client.settimeout(3)
     with client.makefile("rb") as stream:
-        sample = parse(stream.readline(MAX_LINE + 1))
+        line = stream.readline(MAX_LINE + 1)
+    if line.startswith(b"UPDATE "):
+        # A poll neither generates a heartbeat nor consumes the sample rate limit.
+        client.sendall(update_reply(line))
+        return None
+    if time.monotonic() - accepted < 10:
+        raise ValueError("rate limit")
+    sample = parse(line)
     if previous and sample["boot_id"] == previous["boot_id"] and sample["uptime_s"] <= previous["uptime_s"]:
         raise ValueError("duplicate or out-of-order sample")
     record(conn, sample, previous, time.time())
@@ -210,12 +252,11 @@ def run(server: socket.socket, conn) -> None:
         if client is not None:
             with client:
                 try:
-                    if time.monotonic() - accepted < 10:
-                        raise ValueError("rate limit")
-                    previous = receive(client, conn, previous)
-                    accepted = time.monotonic()
-                    client.sendall(b"OK\n")
-                except (ValueError, RecursionError, OSError) as exc:
+                    sample = receive(client, conn, previous, accepted)
+                    if sample is not None:
+                        previous, accepted = sample, time.monotonic()
+                        client.sendall(b"OK\n")
+                except (ValueError, RecursionError, OSError, http.client.HTTPException) as exc:
                     core.log(f"openwrt: rejected request or lost reply ({type(exc).__name__})")
         now = time.monotonic()
         if now >= maintenance:

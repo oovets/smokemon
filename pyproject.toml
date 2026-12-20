@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smokemon"
-version = "0.20.0"
+version = "0.21.0"
 description = "incident-centric network + host monitoring for the edge — anomalies detected on-node, only incidents and their evidence stored, in stdlib python and ~30 mb of ram. no cloud, no dependencies, nothing to install but python."
 readme = "README.md"
 requires-python = ">=3.10"

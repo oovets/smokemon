@@ -150,7 +150,8 @@ interactive command. The installer verifies
 the archive checksum, creates a private node key, enables `smokemon-desk.service`
 and waits for a heartbeat acknowledgement. Look for `OK` and the node link.
 Re-running checks the installation and preserves its data and configuration.
-It does not upgrade existing nodes. For diagnosis run
+It also installs the optional updater when enabled on the hub. Use the
+dashboard to upgrade the collector itself. For diagnosis run
 `sudo -u smokemon-desk smoke-desk doctor`. The agent, configuration and data
 are in `/usr/local/lib/smokemon-desk.pyz`, `/etc/smokemon-desk.env` and
 `/var/lib/smokemon-desk/`. A failed registration can be retried with the same
@@ -161,6 +162,51 @@ names. `sudo smoke-invite --close` closes all outstanding codes and leaves
 existing keys active. `sudo smoke-invite --revoke camera-07` disables that
 node's individual key and reserves its name. Legacy shared credentials retain
 their original permissions.
+
+## Update all nodes from the dashboard
+
+The button under **Sites & nodes** distributes the archive currently
+installed on the hub. Build it with `bash scripts/build-pyz.sh` and deploy
+that artifact to the hub first. Use the same root-owned, read-only-to-the-hub
+file for the hub service and `SMOKEMON_ENROLL_ARCHIVE`. Restart the hub after
+publishing it. A change to Git alone has no effect on a running fleet.
+
+Enable the private dashboard installer and its exact origins above. Add the
+Tailscale IPv4 addresses of trusted administrator devices to the hub environment
+and restart the hub. Each listed device can authorize an update in one click.
+Use direct connections. Keep proxies and shared devices off this list.
+
+```text
+SMOKEMON_UPDATE_ADMINS=100.80.90.11
+SMOKEMON_UPDATE_LEGACY=old-node=100.80.90.12,openwrt=100.80.90.10
+```
+
+The second line is only for nodes still using the hub's shared key. Specify
+the exact node name and the source IP the hub sees. An OpenWrt receiver on
+the hub uses the receiver's local address. Individually enrolled Linux nodes
+authenticate with their own key and need no entry. Revoked keys cannot poll.
+
+New installations from **+ Add nodes** automatically enable the updater.
+For an existing `smokemon-desk` installation with a single hub, run the
+interactive installer once more. It keeps the current node key and skips the
+code prompt. Other layouts need to be migrated separately. For routers see
+[OpenWrt fleet updates](docs/openwrt.md#optional-fleet-updates).
+
+Select **Update all nodes** once. Expand **Node status** to compare installed
+and target checksums. **No updater** means the node has yet to register a
+compatible updater, lacks a matching package or no longer has access.
+The hub queues changed packages only. Up to three jobs run at a time.
+Offline updaters check back after reconnecting. A new archive needs a new
+click. Repeating the action retries failures and skips current packages.
+
+Linux checks about every 90 seconds over `tailscale0`. The timer replaces only
+`/usr/local/lib/smokemon-desk.pyz` after verifying SHA-256. It keeps one previous
+archive, restarts the unprivileged collector and checks for a new local
+heartbeat. Failed startup or a swap interrupted by a reboot triggers rollback.
+Check fleet liveness separately for successful delivery. Monitor the helper
+with `journalctl -u smokemon-update.service`. To opt out, disable and stop
+`smokemon-update.timer`. Let any active update finish. The helper and units
+are maintained by the installer, independently of collector updates.
 
 ## Fan-out to several hubs
 
@@ -294,6 +340,8 @@ hub (smokemon.hub)
   SMOKEMON_PUBLIC_URL      base URL for incident links in alerts (optional)
   SMOKEMON_ENROLL_ARCHIVE  absolute .pyz path to enable group enrollment (off by default)
   SMOKEMON_WEB_INVITE_ORIGINS  comma-separated private dashboard origins for issuing codes (default empty)
+  SMOKEMON_UPDATE_ADMINS   direct Tailscale IPv4 addresses for Update all nodes (default empty)
+  SMOKEMON_UPDATE_LEGACY   shared-key node=source-ip pairs, comma separated (default empty)
   SMOKEMON_OPERATOR_TOKEN  separate secret for operator actions (unset disables actions)
   SMOKEMON_HUB_PORT        port                   (default 8765)
   SMOKEMON_HUB_SECRET      shared secret          (must match the nodes)

@@ -121,6 +121,49 @@ before deploying the new router scripts, as it rejects unrecognized fields.
     Keep the router key, configuration, pinned host keys and
     custom service files in the device's protected backup for firmware upgrades.
 
+## Optional fleet updates
+
+The **Update all nodes** button can also update the router's `sender.sh`
+and `probe.uc`. The update service polls every two minutes over the same
+outbound SSH connection settings as the sender. No inbound service is
+required on the router. Enable this only if the pinned hub host is trusted
+to supply code that will run as root on the router.
+
+1. On the hub host, install the current `submit.py` as shown above. Build
+   the hub with `scripts/build-pyz.sh` and install the archive as
+   `/usr/local/lib/smokemon-hub.pyz` owned by root, mode 0755. Configure
+   the hub's fleet updates and include the receiver's node name and
+   **receiver source IP** in `SMOKEMON_UPDATE_LEGACY`. The receiver
+   posts to the hub on the same host, so this is usually the hub's own
+   Tailscale address. Use a literal Tailscale or loopback IPv4 address
+   for `SMOKEMON_HUB_URL`. Restart the hub and receiver.
+2. On the router, copy `deploy/openwrt/update.sh` to
+   `/usr/lib/smokemon/update.sh` and `deploy/openwrt/update.init` to
+   `/etc/init.d/smokemon-update`. Keep both files owned by root. Run
+
+    ```sh
+    chmod 755 /usr/lib/smokemon/update.sh /etc/init.d/smokemon-update
+    /etc/init.d/smokemon-update enable
+    /etc/init.d/smokemon-update start
+    ```
+
+3. Check **Sites & nodes** for the router's update status. The target
+   digest is SHA-256 over `sender.sh` followed by `probe.uc`. Changes
+   to Linux code alone leave the router current.
+
+The receiver accepts a bounded update poll separately from a sample.
+It supplies the configured node identity and never advances the heartbeat
+on a poll. For a queued job, the restricted SSH program returns only the
+two fixed files from the installed archive after checking the digest.
+The updater checks the digest and tests the scripts before restarting
+`smokemon`. A failed startup or an interrupted replacement restores the
+previous pair. Pending results survive reboots and are retried after loss
+of connectivity. Idle checks use RAM. The updater, procd services, SSH
+configuration and router firmware remain outside this update process.
+
+To opt out, stop and disable `smokemon-update` on the router. The original
+sender can continue reporting independently.
+
 ## Verify and maintain
 
 On the router, use `/etc/init.d/smokemon status` and `logread | grep -i smokemon`.

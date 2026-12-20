@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import zipfile
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -248,6 +249,102 @@ def test_web_invite_validation_leaves_no_grant(request_hub, hub_conn, monkeypatc
         assert request_hub("/api/invites", invalid, headers)[0] == 400
     assert request_hub("/api/invites", {"site": "a" * 2048}, headers)[0] == 413
     assert hub_conn.execute("SELECT COUNT(*) FROM node_invites").fetchone()[0] == 0
+
+
+@pytest.fixture
+def release(request_hub, monkeypatch):
+    with zipfile.ZipFile(config.ENROLL_ARCHIVE, "w") as archive:
+        archive.writestr("__main__.py", "")
+        archive.writestr("smokemon/__main__.py", "")
+        archive.writestr("smokemon/static/openwrt/probe.uc", b"probe\n")
+        archive.writestr("smokemon/static/openwrt/sender.sh", b"sender\n")
+    monkeypatch.setattr(config, "WEB_INVITE_ORIGINS", {config.PUBLIC_URL})
+    monkeypatch.setattr(config, "UPDATE_ADMINS", {"127.0.0.1"})
+    monkeypatch.setattr(config, "UPDATE_LEGACY", {"old=127.0.0.1", "router=127.0.0.1"})
+    return hashlib.sha256(request_hub("/install/smokemon.pyz")[1]).hexdigest()
+
+
+def test_update_control_requires_peer_origin_and_current_release(request_hub, release, monkeypatch):
+    action = {"Origin": config.PUBLIC_URL, "X-Smokemon-Action": "update"}
+    body = {"release": release}
+    status, content, headers = request_hub("/api/updates", include_headers=True)
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert json.loads(content)["can_update"]
+    assert request_hub("/api/updates", body)[0] == 403
+    for bad in ({"Origin": "null"}, {"Host": "another"}, {"X-Smokemon-Action": "invite"},
+                {"X-Forwarded-For": "127.0.0.1"}, {"Forwarded": "for=127.0.0.1"}):
+        assert request_hub("/api/updates", body, action | bad)[0] == 403
+    for bad in ([], {"url": "https://example.invalid"}, {"release": release, "command": ""}):
+        assert request_hub("/api/updates", bad, action)[0] == 400
+    assert request_hub("/api/updates", {"release": "0"*64}, action)[0] == 409
+    assert request_hub("/api/updates", body, action | {"Content-Type": "text/plain"})[0] == 400
+    assert request_hub("/api/updates", {"release": "a"*1024}, action)[0] == 413
+    assert request_hub("/api/updates", body, action)[0] == 200
+    monkeypatch.setattr(config, "UPDATE_ADMINS", {"100.64.1.1"})
+    assert not json.loads(request_hub("/api/updates")[1])["can_update"]
+    assert request_hub("/api/updates", body, action)[0] == 403
+    monkeypatch.setattr(config, "UPDATE_ADMINS", set())
+    assert json.loads(request_hub("/api/updates")[1]) == {"enabled": False}
+    assert request_hub("/api/updates", body, action)[0] == 404
+    assert request_hub("/api/updates/poll", {})[0] == 404
+
+
+def test_update_private_jobs_legacy_enrolled_and_router(request_hub, release, seed, hub_conn):
+    key = _key()
+    code = enroll.issue(hub_conn)
+    assert enroll.register(hub_conn, {"node": "pi", "key": key, "code": code})[0] == 200
+    for node in ("pi", "old", "router", "other"):
+        seed.heartbeat(node, time.time(), ver="openwrt/0.1" if node == "router" else "0.1")
+
+    def poll(name="pi", secret=key, expected=200, **details):
+        payload = {"node": name, "current": "a"*64} | details
+        status, response = request_hub("/api/updates/poll", payload, {"X-Smokemon-Key": secret})
+        assert status == expected
+        assert key.encode() not in response and config.HUB_SECRET.encode() not in response
+        return json.loads(response).get("job")
+
+    assert request_hub("/api/updates/poll", {})[0] == 401
+    poll("old", expected=403)
+    poll(secret=config.HUB_SECRET, expected=403)
+    poll("other", config.HUB_SECRET, expected=403)
+    poll("router", config.HUB_SECRET, expected=403)
+    poll(kind="openwrt", expected=403)
+    poll(current="invalid", expected=400)
+    poll(result="updated", expected=400)
+    poll(url="https://example.invalid", expected=400)
+    assert poll() is None
+    assert poll("old", config.HUB_SECRET, current=release) is None
+    assert poll("router", config.HUB_SECRET, kind="openwrt") is None
+    args = "/api/updates", {"release": release}, {"Origin": config.PUBLIC_URL, "X-Smokemon-Action": "update"}
+    assert json.loads(request_hub(*args)[1]) == {"ok": True, "queued": 2}
+    assert json.loads(request_hub(*args)[1])["queued"] == 0
+    job = poll()
+    assert job["sha256"] == release and poll() == job
+    assert poll("old", config.HUB_SECRET, current=release) is None
+    assert poll("router", config.HUB_SECRET, kind="openwrt")["sha256"] == hashlib.sha256(b"sender\nprobe\n").hexdigest()
+    assert job["id"].encode() not in request_hub("/api/updates")[1]
+    poll(id=job["id"], result="updated", expected=400)
+    assert poll(id=job["id"], result="updated", current=release) is None
+    assert poll(id=job["id"], result="updated", current=release) is None
+    states = {n["node"]:n["state"] for n in json.loads(request_hub("/api/updates")[1])["nodes"]}
+    assert states == {"pi":"updated","old":"current","router":"updating","other":"unmanaged"}
+    assert enroll.revoke(hub_conn, "pi")
+    poll(expected=403)
+    assert json.loads(request_hub(*args)[1])["queued"] == 0
+
+
+def test_updater_bootstrap_never_contains_keys_or_changes_on_archive_rollout(request_hub, release, monkeypatch):
+    script = request_hub("/install")[1]
+    assert b"smokemon-update.timer" in script and b"smokemon-update.service" in script
+    assert config.HUB_SECRET.encode() not in script
+    subprocess.run(["bash", "-n"], input=script, check=True, timeout=5)
+    source = script.split(b"<<'SMOKEMON_PY'\n", 1)[1].split(b"\nSMOKEMON_PY\n", 1)[0]
+    ns = {"__name__": "installer"}
+    exec(compile(source, "install-node.sh", "exec"), ns)
+    assert len(ns["UPDATE_FILES"]) == 3
+    compile(ns["UPDATE_FILES"]["/usr/local/lib/smokemon-update.py"], "helper", "exec")
+    monkeypatch.setattr(config, "UPDATE_ADMINS", set())
+    assert b"UPDATE_FILES = {}" in request_hub("/install")[1]
 
 
 def test_wifi_backfill_survives_failed_delivery_and_has_no_duplicates(request_hub, hub_conn, monkeypatch):

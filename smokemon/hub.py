@@ -13,7 +13,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import alerts, config, core, enroll, hubapi, notify, schema, storage, triage, wifiapi
+from . import alerts, config, core, enroll, hubapi, notify, schema, storage, triage, updates, wifiapi
 
 _conn = None              # writer connection: ingest + housekeeping, guarded by _lock
 _lock = threading.Lock()  # serialize writes to the single sqlite connection
@@ -313,6 +313,14 @@ class Handler(BaseHTTPRequestHandler):
         origin = "http://" + hosts[0].lower()
         return origin if origin in config.WEB_INVITE_ORIGINS else None
 
+    def _update_origin(self):
+        # Direct tailnet connections only. A reverse proxy must never confer
+        # its own administrator privilege on the clients behind it.
+        if (self.client_address[0] not in config.UPDATE_ADMINS
+                or any(name in self.headers for name in ("Forwarded", "X-Forwarded-For", "X-Real-IP"))):
+            return None
+        return self._invite_origin()
+
     def _do_get(self) -> None:
         """Read-only S2/S3 surfaces. Reads go through a dedicated read-only connection under
         _read_lock; WAL lets them run concurrently with ingest instead of queuing behind the
@@ -321,6 +329,13 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(u.query)
         hours = _clamp_hours(qs)
         try:
+            if self.path == "/api/updates":
+                data = {"enabled": False}
+                if enroll.updates_enabled() and self._install_enabled():
+                    targets = updates.artifacts()
+                    allowed = bool(self._update_origin())
+                    data = _ro_call(lambda c: updates.overview(c, targets, allowed))
+                return self._write(200, json.dumps(data).encode(), "application/json", no_store=True)
             if u.path in ("/install", "/install/smokemon.pyz"):
                 if self.path != u.path or not self._install_enabled():
                     return self._send(404, {"error": "not found"})
@@ -486,8 +501,56 @@ class Handler(BaseHTTPRequestHandler):
                    "uses": uses, "minutes": minutes, "site": site}
         self._write(200, json.dumps(payload).encode(), "application/json", no_store=True)
 
+    def _update_request(self, poll):
+        if not enroll.updates_enabled() or not self._install_enabled():
+            return self._send(404, {"error": "Updates are disabled."})
+        peer = self.client_address[0]
+        if poll:
+            keys = self.headers.get_all("X-Smokemon-Key", [])
+            if len(keys) != 1 or not 1 <= len(keys[0]) <= 512:
+                return self._send(401, {"error": "Missing node key."})
+        else:
+            origin = self._update_origin()
+            if (not origin or self.headers.get_all("Origin") != [origin]
+                    or self.headers.get_all("X-Smokemon-Action") != ["update"]):
+                return self._send(403, {"error": "Use the dashboard on an authorized device."})
+        try:
+            if (self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers
+                    or len(self.headers.get_all("Content-Length", [])) != 1):
+                raise ValueError
+            length = int(self.headers["Content-Length"])
+            if not 0 < length <= 1024:
+                return self._send(413, {"error": "Invalid update request length."})
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError
+            targets = updates.artifacts()
+            if poll:
+                with _lock:
+                    job = updates.poll(_conn, data, keys[0], peer, _ingest_secret(), targets)
+                reply = {"ok": True, "job": job}
+            else:
+                if data.keys() != {"release"}:
+                    raise ValueError
+                if data["release"] != targets["linux"]:
+                    return self._send(409, {"error": "The release changed. Refresh and try again."})
+                with _lock:
+                    queued = updates.queue(_conn, targets, peer)
+                core.log(f"Fleet update requested by {peer} for {targets['linux'][:12]} ({queued} queued)")
+                reply = {"ok": True, "queued": queued}
+        except PermissionError:
+            return self._send(403, {"error": "Node key or identity rejected."})
+        except (ValueError, RecursionError):
+            return self._send(400, {"error": "Invalid update request."})
+        except Exception as exc:
+            core.log(f"Fleet update unavailable ({type(exc).__name__})")
+            return self._send(503, {"error": "Could not check the update. Try again."})
+        return self._write(200, json.dumps(reply).encode(), "application/json", no_store=True)
+
     def _do_post(self) -> None:
         u = urlparse(self.path)
+        if self.path in ("/api/updates", "/api/updates/poll"):
+            return self._update_request(poll=self.path == "/api/updates/poll")
         if self.path == "/api/invites":
             return self._create_invite()
         if self.path == "/api/enroll":

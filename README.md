@@ -21,6 +21,9 @@ recovery can generate a recovery notification.
 Use the [installation guide](INSTALL.md) for a standalone node or a hub with
 multiple sites. Before upgrading, read [storage and recovery](docs/storage.md).
 Verify backups and upgrade all hubs before their nodes.
+With [fleet updates](INSTALL.md#update-all-nodes-from-the-dashboard) enabled,
+use **Sites & nodes → Update all nodes** to distribute the hub's installed
+package to managed nodes. Offline nodes pick up queued changes on reconnect.
 
 On an installed node, check that measurements are arriving and the shipper is
 getting acknowledgements. On a hub, inspect the fleet and open an incident by

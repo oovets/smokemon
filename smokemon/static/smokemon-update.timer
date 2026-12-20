@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically check for Smokemon node updates
+
+[Timer]
+OnActiveSec=45s
+OnUnitInactiveSec=90s
+RandomizedDelaySec=15s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

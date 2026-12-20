@@ -323,6 +323,9 @@ HUB_PRUNE_INTERVAL = max(5.0, _f("SMOKEMON_HUB_PRUNE_INTERVAL", "60"))
 PUBLIC_URL = os.environ.get("SMOKEMON_PUBLIC_URL", "").strip().rstrip("/")
 ENROLL_ARCHIVE = os.environ.get("SMOKEMON_ENROLL_ARCHIVE", "").strip()
 WEB_INVITE_ORIGINS = frozenset(s.lower().rstrip("/") for s in _list("SMOKEMON_WEB_INVITE_ORIGINS", ""))
+# Exact peer addresses only. Never infer an administrator from forwarding headers.
+UPDATE_ADMINS = frozenset(_list("SMOKEMON_UPDATE_ADMINS", ""))
+UPDATE_LEGACY = frozenset(_list("SMOKEMON_UPDATE_LEGACY", ""))  # node=address for shared-key installations
 OPERATOR_TOKEN = os.environ.get("SMOKEMON_OPERATOR_TOKEN", "")
 
 # Retention / pruning of the node DB (run `python -m smokemon.prune`, e.g. from a daily timer).

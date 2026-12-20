@@ -40,6 +40,16 @@ flagging even where the trade-off is documented.
   the installer selects a Tailscale address or loopback for a new hub.
   the dashboard and read API expose evidence and notes without authentication.
 
+- fleet updates are opt-in. use a directly connected tailnet admin device,
+  a trusted hub and a protected installer archive. any user of an allowed
+  device can trigger the published update. the browser cannot upload code,
+  choose a URL or supply shell commands. a digest binds a job to the selected
+  bytes. it does not authenticate an untrusted hub. linux downloads over a
+  socket bound to tailscale0. the root-owned helper swaps the archive and
+  restarts the collector as smokemon-desk. openwrt runs the two published
+  router scripts as root and relies on its pinned ssh host and the restricted
+  sender on the hub. keep updater scripts and service units root-owned.
+
 - the optional operator actions use a separate bearer token. anyone with that
   token can acknowledge incidents, add notes and silence nodes for maintenance.
   leave SMOKEMON_OPERATOR_TOKEN unset to disable these actions. the dashboard
@@ -47,7 +57,7 @@ flagging even where the trade-off is documented.
 
 - fping needs raw-socket privileges (smokemon.probes.ping). install.sh grants them with
   setcap cap_net_raw+ep on the fping binary, so no sudo and no sudoers rule are needed.
-  it is the only privileged binary smokemon relies on.
+  the optional update timer has its own separate privilege boundary.
 
 - with the opt-in `hop` target, the node also runs the system `ping` (one packet, TTL 2) every
   30 minutes to find the first router past its gateway, and pings that router with the

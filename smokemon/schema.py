@@ -286,7 +286,11 @@ def init_hub(conn: sqlite3.Connection) -> None:
         "digest BLOB PRIMARY KEY, expires REAL NOT NULL, remaining INTEGER NOT NULL, site TEXT NOT NULL);"
         "CREATE TABLE IF NOT EXISTS node_credentials ("
         "node TEXT PRIMARY KEY COLLATE NOCASE, digest BLOB NOT NULL UNIQUE, site TEXT NOT NULL, "
-        "created REAL NOT NULL, revoked REAL);")
+        "created REAL NOT NULL, revoked REAL);"
+        # A single durable slot per updater, independent of telemetry retention.
+        "CREATE TABLE IF NOT EXISTS node_updates ("
+        "node TEXT PRIMARY KEY, kind TEXT NOT NULL, current_sha TEXT NOT NULL, seen REAL NOT NULL, "
+        "job TEXT, target TEXT, state TEXT, started REAL, requested REAL, requested_by TEXT) WITHOUT ROWID;")
     conn.commit()
     ensure_body_columns(conn)
     # Give the planner stats so it picks the loose-index scan over a full (node,ts) scan for the

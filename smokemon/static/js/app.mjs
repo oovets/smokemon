@@ -24,6 +24,7 @@ import { ShareButtons, copyText, incidentSummary, permalink } from "./share.mjs"
 import { TrendsSection } from "./trends.mjs";
 import { hubTrust } from "./trust.mjs";
 import { tag } from "./ui.mjs";
+import { NodeUpdates, loadUpdates } from "./updates.mjs";
 import { WifiSection } from "./wifi.mjs";
 
 const VIEWS = [["overview", "Overview"], ["incidents", "Incidents"], ["fleet", "Sites & nodes"],
@@ -50,6 +51,7 @@ const S = {
   version: 0, refreshing: false, failure: "", incidentWarning: "",
   filter: "", histHours: "24", trendNode: "", trendHours: "168",
   wifi: /** @type {any} */ (null), wifiHours: "24",
+  updates: /** @type {any} */ (null),
   table: /** @type {any} */ (null), trends: /** @type {any} */ (null), density: null, logs: null,
   health: /** @type {any} */ (null), alerts: /** @type {any} */ (null), nodeInfo: /** @type {any} */ (null),
   incident: /** @type {any} */ (null),
@@ -146,6 +148,10 @@ async function refresh() {
     if (S.view === "overview") await loadMarks(id);
     if (S.view === "incidents" || S.view === "history") await loadTable(S.view === "history", id);
     if (S.view === "incidents" && S.node) await loadNodeInfo(id);
+    if (S.view === "fleet") {
+      const updates = await loadUpdates();
+      if (id === S.version) S.updates = updates;
+    }
     if (S.view === "trends") await loadTrends(id);
     if (S.view === "wifi") await loadWifi(id);
     if (S.view === "density") S.density = await get("/api/density?hours=168");
@@ -155,6 +161,7 @@ async function refresh() {
   } catch (error) {
     if (id !== S.version) return;
     S.failure = "Could not refresh. Displayed data may be stale. " + error.message;
+    if (S.view === "fleet") S.updates = null;
     if (S.modalUID) S.incidentWarning = S.failure;
     else if (S.view === "wifi") S.wifi = {error: "Wi-Fi measurements unavailable. Retrying on refresh."};
   } finally {
@@ -182,6 +189,7 @@ function route() {
       VIEWS.some(([v]) => v === mode) ? mode : "overview";
     S.node = ["node", "history", "trend", "wifi"].includes(mode) ? name : "";
     S.wifi = null;
+    S.updates = null;
     if (S.view === "wifi") window.scrollTo(0, 0);
     S.offset = 0;
     S.filter = "";
@@ -329,6 +337,7 @@ function App() {
     onHours=${v => { S.histHours = v; S.offset = 0; refresh(); }} />
   <section id="v-fleet" class=${view === "fleet" ? "on" : ""}>
     <div class="title-row"><h2>Sites & nodes</h2>${inviteButton}</div>
+    ${view === "fleet" ? html`<${NodeUpdates} data=${S.updates} onDone=${refresh} />` : null}
     <div id="fleet-full">${view === "fleet" && o ? html`<${FleetView} fleet=${fleet} />` : null}</div>
   </section>
   <${WifiSection} on=${view === "wifi"} fleet=${fleet} target=${S.node} hours=${S.wifiHours} data=${S.wifi}

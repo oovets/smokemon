@@ -55,6 +55,10 @@ def enabled(url: str, archive: str) -> bool:
         return False
 
 
+def updates_enabled() -> bool:
+    return bool(config.WEB_INVITE_ORIGINS and any(allowed_address(a) for a in config.UPDATE_ADMINS))
+
+
 def download(script: bool) -> bytes:
     path = Path(config.ENROLL_ARCHIVE)
     if not enabled(config.PUBLIC_URL, config.ENROLL_ARCHIVE) or not 0 < path.stat().st_size <= 8 * 1024 * 1024:
@@ -68,8 +72,18 @@ def download(script: bool) -> bytes:
     static = resources.files("smokemon") / "static"
     template = (static / "install-node.sh").read_text("utf-8")
     unit = (static / "node.service").read_text("utf-8").rstrip()
+    # Bootstrap the privileged helper with the installer. An unattended
+    # archive rollout can only replace the unprivileged collector.
+    helpers = {}
+    if updates_enabled():
+        helpers = {dest: (static / name).read_bytes() for dest, name in (
+            ("/usr/local/lib/smokemon-update.py", "update-node.py"),
+            ("/etc/systemd/system/smokemon-update.service", "smokemon-update.service"),
+            ("/etc/systemd/system/smokemon-update.timer", "smokemon-update.timer"),
+        )}
     return (template.replace("__HUB_URL__", config.PUBLIC_URL)
             .replace("__SHA256__", hashlib.sha256(data).hexdigest())
+            .replace("__UPDATE_FILES__", repr(helpers))
             .replace("__NODE_UNIT__", unit)).encode()
 
 
