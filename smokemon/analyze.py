@@ -213,6 +213,8 @@ def diagnosis(inc, context):
         return ("Storage pressure", "Check free space, inodes and recent file growth on this mount.")
     if sig.startswith("app."):
         return ("Application check failed", "Check the last successful job and service logs on this node.")
+    if sig == "wifi.unstable":
+        return ("Unstable wireless link", "Compare signal swings, retries and disconnections with gateway loss.")
     if sig.startswith("wifi."):
         return ("Weak wireless signal", "Check power, antenna and access point coverage.")
     if sig == "host.temp":

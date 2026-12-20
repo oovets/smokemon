@@ -5,7 +5,7 @@ import { html, useEffect, useRef, useState } from "./html.mjs";
 /** The shortcuts the app handles, for the help sheet. */
 export const SHORTCUTS = [
   ["Ctrl K  /  ⌘K  /  /", "Command palette"],
-  ["g o", "Overview"], ["g i", "Incidents"], ["g n", "Sites & nodes"], ["g h", "History"],
+  ["g o", "Overview"], ["g i", "Incidents"], ["g n", "Sites & nodes"], ["g w", "Wi-Fi"], ["g h", "History"],
   ["g t", "Trends"], ["g d", "Density"], ["g e", "Events"], ["g u", "Hub trust"], ["g a", "Alerts"],
   ["?", "This sheet"], ["Esc", "Close a dialog"],
 ];
@@ -16,8 +16,9 @@ const focusOnMount = el => { if (el && document.activeElement !== el) el.focus()
 
 /** Items matching every word of the query, in group order. */
 export function filterItems(items, query) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return items.filter(it => words.every(w => (it.label + " " + (it.hint || "") + " " + it.group).toLowerCase().includes(w)));
+  const normalize = s => s.toLowerCase().replaceAll("wi-fi", "wifi");
+  const words = normalize(query).split(/\s+/).filter(Boolean);
+  return items.filter(it => words.every(w => normalize(it.label + " " + (it.hint || "") + " " + it.group).includes(w)));
 }
 
 /** @param {{items: {group: string, label: string, hint?: string, run: () => void}[], onClose: () => void}} props */

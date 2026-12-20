@@ -248,3 +248,42 @@ def test_web_invite_validation_leaves_no_grant(request_hub, hub_conn, monkeypatc
         assert request_hub("/api/invites", invalid, headers)[0] == 400
     assert request_hub("/api/invites", {"site": "a" * 2048}, headers)[0] == 413
     assert hub_conn.execute("SELECT COUNT(*) FROM node_invites").fetchone()[0] == 0
+
+
+def test_wifi_backfill_survives_failed_delivery_and_has_no_duplicates(request_hub, hub_conn, monkeypatch):
+    """Field scenario: Wi-Fi is the only route and the hub is unreachable during the gap."""
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr(config, "NODE", "till")
+    key = _key()
+    code = enroll.issue(hub_conn, uses=1, site="West")
+    assert request_hub("/api/enroll", {"node": "till", "code": code, "key": key})[0] == 200
+    url = config.PUBLIC_URL + "/ingest"
+    now = time.time() - 3
+    with closing(sqlite3.connect(":memory:")) as node:
+        schema.init_node(node)
+        ship.init_state(node)
+        for i, state in enumerate(("disconnected", "connected")):
+            ts = now - (1 - i) * 300
+            summary = dict(active=True, state=state, iface="wlan0", disconnects=1-i, reconnects=i,
+                           events=[{"ts": ts-10, "kind": "reconnect" if i else "disconnect", "gap_s": 300 if i else None}])
+            if i:
+                summary.update(rssi=-60, rssi_med=-60, weak=0, rssi_samples=1)
+            schema.insert_one(node, "heartbeats", {"ts": ts, "interval_s": 300, "site": "West",
+                              "ping_iface": "wlan0" if i else None, "wifi_json": json.dumps(summary)}, node="till")
+            node.commit()
+            if not i:
+                with monkeypatch.context() as offline:
+                    offline.setattr(ship, "_post_body", lambda *_: False)
+                    assert ship.drain(node, [(url, key)]) == 0
+                assert request_hub("/api/wifi?node=till")[0] == 404
+        assert ship.drain(node, [(url, key)]) == 2
+        assert ship.drain(node, [(url, key)]) == 0
+    status, data = request_hub("/api/wifi")
+    assert status == 200 and key.encode() not in data and code.encode() not in data
+    assert json.loads(data)["sites"][0]["bad_pct"] == 50
+    status, data = request_hub("/api/wifi?node=till&hours=99999")
+    detail = json.loads(data)
+    assert status == 200 and detail["now"] - detail["since"] == 720 * 3600
+    assert detail["row"]["quality"] == "good"
+    assert detail["events"][0]["gap_s"] == 300
+    assert [e["kind"] for e in detail["events"]] == ["reconnect", "disconnect"]

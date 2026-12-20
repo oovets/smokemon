@@ -15,9 +15,16 @@ hub host. This setup handles **one router per receiver**.
 - CPU and WAN/LAN bit rates come from successive samples on the same boot.
   The first report, a reset counter and long gaps leave the affected rate blank.
   WAN and LAN count traffic at different interfaces. Do not sum them.
-- Wi-Fi clients are associated stations across local hostapd interfaces.
-  Only a count and mean available signal strength leave the router.
-  The ath10k temperature is the radio temperature.
+- The Wi-Fi tab shows the router as an access point. Each sample counts
+  associated stations across local hostapd interfaces (`wifi_clients`), those
+  with a valid signal reading (`wifi_measured`) and the subset below −75 dBm
+  (`wifi_weak`). The mean and weakest readings (`wifi_rssi_dbm` and
+  `wifi_rssi_min_dbm`) describe reception at the router. Both are blank when
+  no signal is available. If a hostapd query fails, all five fields stay blank.
+  Older probes report only the associated count and mean. The station table
+  stays on the router, so individual clients cannot be tracked across samples.
+  WAN ping measurements describe the router's upstream link. The ath10k
+  temperature is the radio temperature.
 - Load, available memory, connection tracking, link state and a DNS A query
   to the local resolver for `example.org` complete the system checks.
 - Each cycle reads the WAN layer-3 device and default IPv4 gateway from

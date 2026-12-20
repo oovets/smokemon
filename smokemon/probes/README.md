@@ -16,7 +16,8 @@ adds a stable per-node offset and skips slots missed while work was running.
 | --- | --- | --- |
 | `ping`, `net` | 10 s | `SMOKEMON_INTERVAL` |
 | `host` | 30 s | `SMOKEMON_HOST_INTERVAL` |
-| `wifi`, detector sweep | 60 s | `SMOKEMON_PROBE_INTERVAL`. Wi-Fi collection can be disabled. |
+| `wifi` | 10 s | `SMOKEMON_WIFI_INTERVAL` (minimum 1 s). Disable with `SMOKEMON_WIFI=0`. |
+| Detector sweep | 60 s | `SMOKEMON_PROBE_INTERVAL` |
 | Application checks | 30 s | `SMOKEMON_APP_INTERVAL`, enabled by `SMOKEMON_APP_CHECKS_FILE`. The scheduler polls workers every 2 s. |
 | `inventory` | 1 h | `SMOKEMON_INVENTORY_INTERVAL`, enabled by default |
 | `logexcerpt` | 60 s | `SMOKEMON_LOGEXCERPT_INTERVAL`, requires explicit enablement and paths |
@@ -43,7 +44,7 @@ stable across samples so the baseline and incident history stay connected.
 | --- | --- | --- |
 | `ping.py` | `ping.loss`, `ping.loss_run`, `ping.late`, `ping.rtt_med` | Configured target or current first hop |
 | `net.py` | `net.err_rate` | Interface name, normalized to `tailscale` for the detected Tailscale interface |
-| `wifi.py` | `wifi.rssi` | Empty, including when roaming |
+| `wifi.py` | `wifi.rssi`, `wifi.unstable` | Empty, including when roaming |
 | `host.py` | `host.temp`, `host.mem`, `host.swap`, `host.psi_cpu`, `host.psi_io` | Empty |
 | `host.py` | `disk.used_pct`, `disk.inode_used_pct` | Mount point |
 | `apps.py` | `app.<name>` | Check type |
@@ -72,8 +73,34 @@ contribute. Each incident can store up to four same-cycle observations,
 including the gateway when measured. This adds no network requests.
 
 `net.py` converts interface errors and drops into a per-second rate. It seeds
-a new reference after a counter reset. `wifi.py` uses the Linux adapter to read
-RSSI in dBm when available. It skips disabled or absent Wi-Fi.
+a new reference after a counter reset.
+
+### Wi-Fi
+
+The Linux agent reads the routed wireless interface with `iw dev … link`.
+When another interface carries traffic, it can also report a connected spare
+radio. A single two-second budget covers the link and station reads. The
+collector never initiates a wireless scan. It distinguishes missing adapters,
+disabled collection, unavailable measurements and an observed disconnection.
+If a previously active Wi-Fi link drops along with its route, the agent keeps
+tracking that outage. Standby and unknown paths cannot trigger or clear alarms.
+
+Each heartbeat includes one compact summary. It carries current, minimum,
+median and maximum RSSI and negotiated TX link rate, frequency in MHz,
+optional noise in dBm, and counts of valid and weak RSSI readings (below
+−75 dBm). Link rate describes the radio connection, not application throughput.
+Packet, retry and failure deltas use matching station counters on the same
+association and route role. A reset or observation gap starts a fresh reference.
+Missing measurements stay unknown. A bounded in-memory history covers the
+default five-minute interval and retains at most 360 observations.
+
+The last 12 link events per report include direct AP changes, observed
+disconnections and reconnections. Reconnecting on a different AP records one
+reconnection with both AP labels. Gaps estimate elapsed time between polls.
+Shorter outages can be missed. Nearby gateway loss is included only when the
+same interface was measured in the previous 15 seconds. The node omits SSIDs
+and replaces each BSSID with a per-node label based on the local machine ID.
+Labels reset at process restart if the machine ID is unavailable.
 
 ### Host
 

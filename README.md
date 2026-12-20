@@ -53,6 +53,10 @@ set a maintenance window. Use HTTPS or loopback for those actions.
 4. **Look for a pattern.** Trends compares heartbeat summaries and recent
    occurrences. Missing measurements appear as gaps. History has its own time
    window and pagination, independent of active faults.
+5. **Check the wireless link.** Open Wi-Fi with `g w`. Select a store to
+   filter the fleet, then a node to compare signal, link rate, gateway and
+   external loss alongside reconnections over 24 hours, 7 days or 30 days.
+   The [operations guide](docs/operations.md) explains the ranking.
 
 For a camera, checking the age of the last successfully written frame can
 catch a stalled pipeline while the process still runs. See the [application
@@ -97,4 +101,5 @@ installed Chrome browser.
 
 ```bash
 uv run --no-project --python 3.12 --with playwright python scripts/check_dashboard.py
+uv run --no-project --python 3.12 --with playwright python scripts/check_wifi_dashboard.py
 ```

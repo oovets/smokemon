@@ -1,3 +1,3 @@
 """smokemon - passive+active network + host monitor (Linux; local + central)."""
 
-__version__ = "0.19.1"
+__version__ = "0.20.0"

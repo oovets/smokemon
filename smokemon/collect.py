@@ -24,7 +24,7 @@ def _probes(app_monitor=None) -> list[tuple[float, str, object]]:
     tasks = [
         (config.PING_INTERVAL, "ping", ping.collect),
         (config.PING_INTERVAL, "net", net.collect),
-        (config.PROBE_INTERVAL, "wifi", wifi.collect),
+        (config.WIFI_INTERVAL, "wifi", wifi.collect),
         (config.HOST_INTERVAL, "host", host.collect),
         # Liveness and slow trends distinguish healthy, silent and unobserved nodes.
         (config.HEARTBEAT_INTERVAL, "heartbeat", heartbeat.collect),

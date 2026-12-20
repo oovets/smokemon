@@ -1,10 +1,17 @@
 """Linux adapters: /proc/net/dev counters, tailscale0, iw/proc WiFi. Stdlib + iw."""
 
+import hmac
 import ipaddress
 import os
 import re
+import secrets
 import shutil
 import subprocess
+import time
+from functools import lru_cache
+from pathlib import Path
+
+from .. import config
 
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 _SKIP = ("lo", "veth", "docker", "br-", "virbr", "vnet", "tap")
@@ -89,14 +96,10 @@ def read_net_errors() -> list[tuple[str, int]]:
     return rows
 
 
-def _wifi_iface() -> str | None:
-    try:
-        for name in sorted(os.listdir("/sys/class/net")):
-            if os.path.isdir(f"/sys/class/net/{name}/wireless"):
-                return name
-    except OSError:
-        return None
-    return None
+def _wifi_ifaces() -> list[str]:
+    # A modern driver can expose phy80211 without the old WEXT wireless directory.
+    return sorted(name for name in os.listdir("/sys/class/net")
+                  if any(os.path.isdir(f"/sys/class/net/{name}/{entry}") for entry in ("wireless", "phy80211")))
 
 
 def _wireless_stats(iface: str) -> dict:
@@ -113,7 +116,7 @@ def _wireless_stats(iface: str) -> dict:
                 cols = line.split(":", 1)[1].split()
                 try:
                     noise = int(float(cols[3].rstrip(".")))
-                    out["noise_dbm"] = noise if noise > -256 else None
+                    out["noise_dbm"] = noise if -128 < noise < 0 else None
                 except (IndexError, ValueError):
                     pass
                 try:
@@ -135,33 +138,114 @@ def _wireless_stats(iface: str) -> dict:
     return out
 
 
-def wifi_probe() -> dict | None:
-    iface = _wifi_iface()
-    if not iface or not _IW:
-        return None
+@lru_cache(maxsize=1)
+def _machine_key() -> bytes:
+    """Keep the identifier local. A node without a machine ID gets process-local labels."""
+    for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            value = Path(path).read_bytes().strip()
+        except OSError:
+            continue
+        if re.fullmatch(rb"[0-9a-f]{32}", value) and value != b"0" * 32:
+            return value
+    return secrets.token_bytes(32)
+
+
+def _ap_label(address: str) -> str:
+    data = f"smokemon/wifi/{config.NODE}/{address.lower()}".encode()
+    return "AP-" + hmac.digest(_machine_key(), data, "sha256").hex()[:10].upper()
+
+
+def _iw(iface: str, *args: str, deadline: float) -> tuple[str, str | None]:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return "", "timeout"
     try:
-        out = subprocess.run([_IW, "dev", iface, "link"], capture_output=True, text=True, timeout=10).stdout
-    except Exception:  # noqa: BLE001
-        return None
-    if not out.strip() or "Not connected" in out:
-        return None
+        result = subprocess.run([_IW, "dev", iface, *args], capture_output=True, text=True,
+                                errors="replace", timeout=remaining, stdin=subprocess.DEVNULL,
+                                env={"LC_ALL": "C"})
+    except PermissionError:
+        return "", "permission"
+    except subprocess.TimeoutExpired:
+        return "", "timeout"
+    except OSError:
+        return "", "iw_failed"
+    if result.returncode:
+        if "Operation not permitted" in result.stderr or "Permission denied" in result.stderr:
+            return "", "permission"
+        return "", "iw_failed"
+    return result.stdout, None
 
-    def s(pat: str) -> str | None:
-        m = re.search(pat, out)
-        return m.group(1).strip() if m else None
 
-    signal, txrate = s(r"signal:\s*(-?\d+)"), s(r"tx bitrate:\s*([\d.]+)")
-    bssid = s(r"Connected to ([0-9a-fA-F:]{17})")
-    extra = _wireless_stats(iface)
+def _number(text: str, field: str, low: int, high: int, *, rate=False) -> float | int | None:
+    # Match the entire field label so that an SSID cannot masquerade as an observation.
+    if rate:
+        pattern = r"(\d{1,7}(?:\.\d+)?)\s+MBit/s"
+    elif field == "freq":
+        # iw versions differ, for example 2437 and 2437.0 MHz.
+        pattern = r"(\d{1,6}(?:\.\d+)?)(?=\s|$)"
+    else:
+        pattern = r"(-?\d{1,20})(?=\s|$)"
+    match = re.search(r"^[ \t]*" + field + r":[ \t]*" + pattern, text, re.MULTILINE)
+    if match:
+        value = float(match[1]) if "." in match[1] else int(match[1])
+        if low <= value <= high:
+            return value
+    return None
+
+
+def _link(iface: str, deadline: float) -> dict:
+    out, error = _iw(iface, "link", deadline=deadline)
+    if error:
+        return {"iface": iface, "state": "unavailable", "reason": error}
+    if out.strip().startswith("Not connected"):
+        return {"iface": iface, "state": "disconnected"}
+    match = re.match(r"Connected to ((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\b", out, re.I)
+    if not match:
+        return {"iface": iface, "state": "unavailable", "reason": "invalid_link"}
+    address = match[1]
+    # Some client drivers return an empty dump but expose counters for a
+    # specific AP. Other drivers only support a dump. Share one timeout.
+    stations, error = _iw(iface, "station", "get", address, deadline=deadline)
+    if not stations.strip() and error in (None, "iw_failed"):
+        stations, error = _iw(iface, "station", "dump", deadline=deadline)
+    # Discard other stations, including a new AP if roaming raced these two reads.
+    station = next((s for s in re.split(r"(?m)^Station ", stations)[1:]
+                    if s[:17].lower() == address.lower() and s[17:18].isspace()), "")
+    fields = out + "\n" + station
     return {
-        "ssid": s(r"SSID:\s*(.+)"),
-        "channel": s(r"freq:\s*(\d+)"),
-        "phy_mode": None,
-        "rssi_dbm": int(signal) if signal else None,
-        "noise_dbm": extra["noise_dbm"],
-        "tx_rate_mbps": float(txrate) if txrate else None,
-        "bssid": bssid.lower() if bssid else None,
-        "retry_count": extra["retry_count"],
-        "discard_count": extra["discard_count"],
-        "beacon_loss": extra["beacon_loss"],
+        "state": "connected", "iface": iface, "ap": _ap_label(address),
+        "freq_mhz": _number(out, "freq", 1, 100000),
+        "rssi": _number(fields, "signal", -127, -1),
+        "tx_mbps": _number(fields, "tx bitrate", 0, 100000, rate=True),
+        "noise_dbm": _wireless_stats(iface)["noise_dbm"],
+        # /proc/net/wireless's retry discard column is not an 802.11 retry count.
+        "tx_packets": _number(station, "tx packets", 0, 2**64 - 1),
+        "retries": _number(station, "tx retries", 0, 2**64 - 1),
+        "failed": _number(station, "tx failed", 0, 2**64 - 1),
+        "reason": error,
     }
+
+
+def wifi_probe(preferred: str | None = None) -> dict:
+    """Prefer the routed Wi-Fi adapter, otherwise a connected spare. Never scan."""
+    try:
+        ifaces = _wifi_ifaces()
+    except OSError:
+        return {"state": "unavailable", "reason": "sysfs"}
+    if not ifaces:
+        return {"state": "absent"}
+    if not _IW:
+        return {"state": "unavailable", "iface": preferred if preferred in ifaces else ifaces[0],
+                "reason": "no_iw"}
+    deadline = time.monotonic() + 2.0  # one total budget on the scheduler thread
+    if preferred in ifaces:
+        return _link(preferred, deadline)
+    first = None
+    for iface in ifaces[:4]:
+        sample = _link(iface, deadline)
+        if sample["state"] == "connected":
+            return sample
+        if first is None:
+            first = sample
+    return first

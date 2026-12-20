@@ -133,3 +133,28 @@ def test_both_dark_theme_blocks_define_the_same_tokens():
     media = re.search(r":root:not\(\[data-theme=light\]\)\{(.*?)\}\}", css, re.S).group(1)
     explicit = re.search(r":root\[data-theme=dark\]\{(.*?)\}", css, re.S).group(1)
     assert " ".join(media.split()) == " ".join(explicit.split())
+
+
+def test_wifi_shortcut_and_palette_find_nodes_with_or_without_hyphen():
+    result = run_module("""
+    import { SHORTCUTS, filterItems } from "@/js/palette.mjs";
+    const items = [{group: "Wi-Fi", label: "till-01 Wi-Fi", hint: "South"}];
+    console.log(JSON.stringify([SHORTCUTS.find(([keys]) => keys === "g w"),
+      ...["wifi south", "wi-fi till"].map(q => filterItems(items, q).length)]));
+    """, None)
+    assert result == [["g w", "Wi-Fi"], 1, 1]
+
+
+def test_wifi_incident_shows_retries_as_counts_and_links_to_history():
+    incident = {"signal": "wifi.unstable", "entity": "", "unit": "", "node": "lab&kiosk",
+                "state": "ongoing", "opened_ts": 100, "threshold": 0.5,
+                "context": [{"ts": 100, "signal": "wifi.retries", "value": 112},
+                            {"ts": 100, "signal": "wifi.disconnects", "value": 2}],
+                "transitions": [{"transition": "open", "ts": 100, "value": 1}], "samples": []}
+    html = run_module("""
+    import { incidentView } from "@/js/incident.mjs";
+    import { toHTML } from "@render";
+    console.log(JSON.stringify(toHTML(incidentView(input, 600, null))));
+    """, incident)
+    assert "#wifi=lab%26kiosk" in html and "112 per 100 TX packets" in html
+    assert "Disconnects · 2" in html and "1 = unstable" in html and "% loss" not in html

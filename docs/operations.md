@@ -40,6 +40,41 @@ name. The site label groups its reports with related nodes. It does not change t
 node's identity. Update `SMOKEMON_SITE` in the node's environment to move it to
 another site, then restart the agent.
 
+### Monitoring store Wi-Fi
+
+Set **Site** to the store name on **Add nodes**. Use one command for nodes
+in the same store and a unique hostname per machine. When Site is empty the
+ranking uses the node name. New installations from a 0.20 hub include the
+Wi-Fi collector. For existing installations update the hub first, then the
+node archive. Earlier reports remain readable with gaps in radio history.
+
+Open **Wi-Fi** or press `g w`. The table ranks stores by the share of observed
+active Wi-Fi intervals affected in the last 24 hours. An interval counts
+once if the median signal is below −75 dBm, the link disconnected, the
+instability rule fired, or both gateway and external loss reached 5%.
+The **Weak samples** column counts individual readings below −75 dBm.
+Check the number of intervals before comparing a recent installation with
+a full day of measurements. A silent node has unknown current quality.
+Standby radios, router client summaries and unmeasured intervals are excluded
+from the ranking.
+
+Select a node for a day, week or 30 days of history. The chart summarizes
+reports in five-minute, hourly or four-hour buckets. It preserves the
+extremes and uses the median of report medians for the center line. Link
+speed describes the negotiated radio rate. Gateway and external loss come
+from the same routed Wi-Fi interface. When both rise, check local radio
+conditions and the store network first. External loss alone can point
+upstream. A gateway may also limit ICMP replies. These are diagnostic hints.
+
+Linux samples passively every ten seconds and records one summary with each
+heartbeat, normally every five minutes. Events shorter than one sample
+interval can be missed. AP labels are local to the node. Network names
+and raw AP addresses stay on the node. Reports include up to 12 recent
+transitions each and the timeline shows the latest 100. During an outage
+completed summaries queue locally for delivery after reconnection. Unsaved
+samples can be lost when the agent restarts. A gap means missing evidence.
+The [detector specification](detector-spec.md) describes the alarm rules.
+
 ### Reading the results
 
 - `smoke doctor` opens the local database read-only. It checks recent heartbeats,
