@@ -122,14 +122,14 @@ def test_a_new_occurrence_gets_a_new_uid_and_pages_despite_the_cooldown(monkeypa
     begins, so it is not silenced by the previous occurrence's re-notify cooldown -- which a
     node/kind/label key would have done."""
     monkeypatch.setattr(config, "ALERT_RENOTIFY_S", 1800)
-    state = {"uid-old": {"severity": 3, "detail": "d", "first_ts": 1000.0, "notified_ts": 1000.0}}
+    state = {"uid-old": {"confirmed_closed":True, "severity": 3, "detail": "d", "first_ts": 1000.0, "notified_ts": 1000.0}}
     firing, resolved = alerts.plan(_alert("uid-new"), state, 1060.0)
     assert [a["key"] for a in firing] == ["uid-new"]
     assert [a["key"] for a in resolved] == ["uid-old"]   # and the old one resolves out
 
 
 def test_plan_resolved():
-    state = {"uid-1": {"severity": 3, "detail": "d", "first_ts": 1.0, "notified_ts": 1.0}}
+    state = {"uid-1": {"confirmed_closed":True, "severity": 3, "detail": "d", "first_ts": 1.0, "notified_ts": 1.0}}
     firing, resolved = alerts.plan({}, state, 2.0)
     assert firing == [] and [a["key"] for a in resolved] == ["uid-1"]
 

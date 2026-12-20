@@ -15,7 +15,7 @@ NOW = 1_000_000.0
 def _args(**kw):
     """A namespace shaped like the parsed argv the command handlers receive."""
     from types import SimpleNamespace
-    base = dict(db=None, hub_url=None, hours=24.0, node=None, no_color=True, uid=None)
+    base = dict(db=None, hub_url=None, hours=24.0, node=None, no_color=True, uid=None, scope="all", offset=0)
     base.update(kw)
     return SimpleNamespace(**base)
 

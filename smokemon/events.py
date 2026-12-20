@@ -18,6 +18,14 @@ _active: set[str] = set()        # keys currently in their bad state (so trip fi
 _counters: dict[str, int] = {}   # last seen value of a monotonic counter, per key
 
 
+def record(conn, source: str, severity: str, event: str, detail: str,
+           uid: str | None = None, ts: float | None = None) -> None:
+    """Insert under the caller's transaction, including any incident state change."""
+    schema.insert(conn, "ext_events",
+                  [{"ts": time.time() if ts is None else ts, "source": source, "severity": severity,
+                    "event": event, "detail": detail, "uid": uid}])
+
+
 def _emit(conn, source: str, severity: str, event: str, detail: str, uid: str | None = None) -> bool:
     """Record one ext_events row. Best-effort: if the DB is contended (the very thing some of
     these events report), swallow the lock error rather than cascade - the condition re-trips on
@@ -27,12 +35,11 @@ def _emit(conn, source: str, severity: str, event: str, detail: str, uid: str | 
     incidents.py's own open/close, a best-effort incidents.active_uid() elsewhere). Left None,
     it ships as unlinked evidence rather than guessed."""
     try:
-        schema.insert(conn, "ext_events",
-                      [{"ts": time.time(), "source": source, "severity": severity,
-                        "event": event, "detail": detail, "uid": uid}])
+        record(conn, source, severity, event, detail, uid)
         conn.commit()
         return True
     except sqlite3.OperationalError as e:
+        conn.rollback()
         core.log(f"events: could not record {event}: {e}")
         return False
 

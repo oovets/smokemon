@@ -1,19 +1,8 @@
-"""The node daemon: sample, detect, ship, prune. One process, one SQLite connection.
+"""One node service schedules collection, detection, shipping and retention.
 
-This used to be five units -- two collectors split fast/slow, plus a shipper timer and a prune
-timer. The split existed because mtr took 32 s, http fetched URLs serially and iperf ran for
-seconds. All three are gone, and what remains cannot delay ping meaningfully. Merging them
-removes what the split actually cost: two daemons contending for one SQLite write lock, which
-is the reason db-contention events and the concurrent-ALTER guard exist at all.
-
-Shipping and pruning fold in for the same reason. A systemd timer firing `python -m
-smokemon.ship` every 15 s spent ~200 ms of Pi CPU on interpreter startup, 5760 times a day,
-usually to find nothing to send -- the largest single cost in an agent whose whole claim is a
-small footprint.
-
-Probes sample; they do not decide. Each hands its values to the detector, which keeps them in a
-bounded memory window and writes only when a rule confirms an anomaly. A healthy node's only
-periodic disk write is the heartbeat.
+The scheduler owns the detector and its SQLite connection. Application workers
+return measurements to that thread. The shipper uses its own connection so a
+slow hub cannot block local sampling.
 """
 
 import signal
@@ -21,7 +10,7 @@ import sqlite3
 import sys
 import time
 
-from . import baseline, config, core, detect, events, governor, heartbeat, incidents, prune, schema, ship
+from . import baseline, config, core, detect, events, governor, heartbeat, incidents, prune, schema, ship, signals
 from .probes import host, inventory, logexcerpt, net, ping, wifi
 
 # How often to consider shipping -- not how often we ship. ship.tick() sends when an elevated
@@ -30,24 +19,25 @@ from .probes import host, inventory, logexcerpt, net, ping, wifi
 SHIP_TICK = 10.0
 
 
-def _probes() -> list[tuple[float, str, object]]:
+def _probes(app_monitor=None) -> list[tuple[float, str, object]]:
     """(interval, name, collect_fn). The name lets the governor identify which probes to shed."""
     tasks = [
         (config.PING_INTERVAL, "ping", ping.collect),
         (config.PING_INTERVAL, "net", net.collect),
         (config.PROBE_INTERVAL, "wifi", wifi.collect),
         (config.HOST_INTERVAL, "host", host.collect),
-        # Liveness and the slow trends (disk headroom, SD wear, our own DB size). Without it a
-        # healthy node writes nothing and the hub cannot tell it from a dead one.
+        # Liveness and slow trends distinguish healthy, silent and unobserved nodes.
         (config.HEARTBEAT_INTERVAL, "heartbeat", heartbeat.collect),
-        # Age-based transitions: close incidents whose signal stopped reporting, and force-close
-        # ones that have outlived INCIDENT_MAX_OPEN_S.
+        # Mark silent signals and checkpoint persistent incidents.
         (config.PROBE_INTERVAL, "sweep", _sweep),
         (config.BASELINE_FLUSH_S, "baseline-flush", _flush_baseline),
         # Ship is always scheduled. It is a no-op when no hub is configured, but SIGHUP can add
         # one later without restarting the daemon.
         (SHIP_TICK, "ship", ship.tick),
     ]
+    if app_monitor is not None:
+        # Workers own the I/O. The scheduler only starts them and drains completed results.
+        tasks.insert(0, (2.0, "apps", app_monitor.collect))
     if config.INVENTORY_ENABLED:  # delta-coded device/environment facts (vslow, cheap)
         tasks.append((config.INVENTORY_INTERVAL, "inventory", inventory.collect))
     if config.LOGEXCERPT_ENABLED and config.LOGEXCERPT_PATHS:  # event-driven capped log tails
@@ -65,16 +55,15 @@ def _flush_baseline(conn) -> None:
 
 
 def _prune(conn) -> None:
-    """Daily retention sweep, in-process. Was a systemd timer; there is nothing here that
-    needs its own interpreter."""
+    """Run node retention on the collector schedule, daily by default."""
     if config.RETENTION_DAYS <= 0:
         return
     deleted = prune.prune(conn)
     total = sum(deleted.values())
     if not total:
         return
-    # Truncate the WAL so the on-disk footprint actually drops after a large delete; without
-    # it the freed pages stay in the log and the card sees no benefit.
+    # Try to truncate the WAL after the delete. SQLite can reuse freed
+    # database pages even when the main file stays the same size.
     try:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     except sqlite3.OperationalError as e:
@@ -89,23 +78,28 @@ def _guarded(name: str, fn, conn):
     def run() -> None:
         shed, why = governor.should_shed(name)
         if shed:
+            signals.report_probe("collector." + name, "shed")
             governor.note(conn, name, why)
             return
         try:
             fn(conn)
         except sqlite3.OperationalError as e:
-            # Transient DB contention (another collector holding the write lock): report it, but
-            # do not treat it as a probe fault - the next cycle usually succeeds. uid: best-effort
-            # link to whatever incident was open when it happened, not causal proof.
+            signals.report_probe("collector." + name, "database unavailable")
+            # Report the coverage gap separately from a probe crash. The
+            # current incident UID provides context only, without proving cause.
             events.trip(conn, f"db:{name}", source="collector", severity="warn",
                         event="db-contention", detail=f"{name}: {e}",
                         uid=incidents.active_uid(conn))
         except Exception as e:  # noqa: BLE001
+            signals.report_probe("collector." + name, type(e).__name__)
             core.log(f"probe {name} failed: {e!r}")
             events.trip(conn, f"probe:{name}", source="collector", severity="error",
                         event="probe-crash", detail=f"{name}: {e!r}",
                         uid=incidents.active_uid(conn))
         else:
+            # A probe can return normally and still report missing measurements.
+            # Clear only the scheduler's own error, never the probe's internal status.
+            signals.report_probe("collector." + name, None)
             events.clear(conn, f"probe:{name}", source="collector", event="probe-recovered",
                          detail=name)
             events.clear(conn, f"db:{name}", source="collector",
@@ -135,10 +129,14 @@ def main(argv: list[str] | None = None) -> int:
     schema.init_node(conn)
     ship.init_state(conn)
     baseline.load(conn)
+    app_monitor = None
+    if config.APP_CHECKS_FILE:
+        from .probes import apps
+        app_monitor = apps.configure(conn)  # register application rules before restoring state
     # Resume incidents that were open when this process last stopped, so a condition that is
     # still broken continues its existing incident instead of opening a second one.
     resumed = incidents.load_open(conn)
-    probes = [(interval, _guarded(name, fn, conn)) for interval, name, fn in _probes()]
+    probes = [(interval, _guarded(name, fn, conn)) for interval, name, fn in _probes(app_monitor)]
     mode = " DRYRUN" if config.DETECT_DRYRUN else ""
     hubs = len(config.HUBS)
     core.log(f"smokemon start: node={config.NODE} db={config.DB_PATH} hubs={hubs}"

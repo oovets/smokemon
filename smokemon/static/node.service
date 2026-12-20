@@ -1,0 +1,26 @@
+[Unit]
+Description=Smokemon node reporting to desk
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=smokemon-desk
+EnvironmentFile=/etc/smokemon-desk.env
+Environment=NO_PROXY=*
+ExecStart=/usr/bin/python3 -I /usr/local/lib/smokemon-desk.pyz collect
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+Nice=10
+IOSchedulingClass=idle
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/smokemon-desk
+PrivateTmp=true
+NoNewPrivileges=true
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

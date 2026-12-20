@@ -1,47 +1,80 @@
 """Latency + packet loss via fping, fed to the detector.
 
-Runs one fping cycle per interval, aggregates the raw RTTs into per-target min/p25/median/
-p75/mean/max/stddev plus a loss percentage, canonicalises the entity (the target AS
-CONFIGURED, not a resolved address), and hands the values to incidents.evaluate(). Nothing is
-written per cycle: the detector keeps samples in memory and persists only what a rule
-confirms, so the individual RTTs live and die inside this call."""
+Runs one fping cycle per interval. Loss, late replies and median RTT feed the detector under
+the configured target name. Keep the individual RTTs local to this call. The
+heartbeat summarizes available cycles and incidents can retain peer context.
+Missing results generate a coverage event on the first affected cycle."""
 
+import math
 import statistics
 import subprocess
 import time
 
-from .. import config, incidents
+from .. import config, events, incidents, ping_path, signals
+
+# Same-cycle comparisons only. Prioritize gateway and affected-target
+# measurements over additional peers. Never run another probe.
+CONTEXT_MAX = 4
+
+_path = ping_path.Path(None, None, ())
+_path_since = 0.0
+
+
+def last_path() -> tuple[str | None, str | None]:
+    """Interface and first hop selected for the last cycle, if known."""
+    return _path.iface, _path.gateway
+
+
+def last_targets() -> tuple[str, ...]:
+    return _path.targets
+
+
+def path_since() -> float:
+    """Monotonic lower bound for summaries of the current path."""
+    return _path_since
 
 
 def _run_fping() -> dict[str, list[float | None]]:
-    # Cap total runtime so a dead/faraway target cannot block the single-threaded scheduler
-    # for tens of seconds. The timeout is at most the probe interval (so the next cycle is
-    # never delayed) and at least a few seconds (so a slow-but-alive target is not killed
-    # mid-run). On timeout fping is killed and whatever output it produced is parsed; targets
-    # with no result line become total loss, which is the correct signal for an unreachable host.
-    expected_s = config.PING_COUNT * config.PING_PERIOD / 1000.0 + 1.0
-    timeout_s = max(3.0, min(config.PING_INTERVAL, expected_s))
-    cmd = [config.FPING, "-C", str(config.PING_COUNT), "-p", str(config.PING_PERIOD), "-q", *config.TARGETS]
+    # The last packet still needs its full timeout. Allow for fping's
+    # default 10 ms gap between packets sent to different targets.
+    period_ms = max(config.PING_PERIOD, 10 * len(_path.targets))
+    expected_s = (config.PING_COUNT * period_ms + config.PING_TIMEOUT_MS) / 1000.0 + 1.0
+    timeout_s = max(3.0, expected_s)
+    cmd = [config.FPING, "-C", str(config.PING_COUNT), "-p", str(config.PING_PERIOD),
+           "-t", str(config.PING_TIMEOUT_MS)]
+    if _path.iface:
+        cmd += ["-I", _path.iface]
+    cmd += ["-q", "--", *_path.targets]
+    interrupted = False
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
+        if proc.returncode not in (0, 1, 2):  # fatal / usage error or signal
+            return {}
         out = proc.stderr or proc.stdout
     except subprocess.TimeoutExpired as e:
+        interrupted = True
         out = e.stderr or e.stdout or ""
+        if isinstance(out, bytes):
+            out = out.decode(errors="replace")
+        # A kill can leave the last token truncated (e.g. "51.3" as "5").
+        out = out.rpartition("\n")[0]
     results: dict[str, list[float | None]] = {}
     for line in out.splitlines():
-        target, sep, rest = line.partition(":")
+        # A configured IPv6 address may itself contain several colons.
+        target, sep, rest = line.rpartition(":")
         target = target.strip()
-        if not sep or target not in config.TARGETS:
+        if not sep or target not in _path.targets:
             continue
         got = _parse_rtts(rest)
         # Only a parsed result line counts. fping emits other lines under the same
         # "<target> : ..." prefix -- most commonly
         #     1.1.1.1 : duplicate for [0], 64 bytes, 12.1 ms
-        # when a duplicate ICMP reply arrives. Assigning the empty parse from one of those
-        # would discard the real result that already came in, and since a run with no samples
-        # is reported as total loss, a healthy link would read as a complete outage. Two such
-        # cycles are enough to open a crit incident for an outage that never happened.
-        if got:
+        # when a duplicate ICMP reply arrives. An empty parse must not overwrite
+        # a real result that already came in and create a false coverage gap.
+        # A short line of dashes may represent unfinished probes. Keep
+        # observed replies from peers, never turn an incomplete run into loss.
+        complete = not interrupted and len(got) == config.PING_COUNT
+        if got and (complete or all(v is not None and v <= config.PING_TIMEOUT_MS for v in got)):
             results[target] = got
     return results
 
@@ -58,7 +91,10 @@ def _parse_rtts(rest: str) -> list[float | None]:
             out.append(None)
             continue
         try:
-            out.append(float(tok))
+            value = float(tok)
+            if not math.isfinite(value) or value < 0:
+                return []
+            out.append(value)
         except ValueError:
             return []
     return out
@@ -79,27 +115,56 @@ def _stats(rtts: list[float]) -> tuple[float | None, ...]:
 
 
 def _build_run(ts: float, target: str, samples: list[float | None]) -> tuple[dict, list[float]]:
-    rtts = [s for s in samples if s is not None]
+    rtts = [s for s in samples if s is not None and s <= config.PING_TIMEOUT_MS]
     sent, recv = len(samples), len(rtts)
+    late = sum(rtt > config.PING_LATE_MS for rtt in rtts)
     mn, p25, p50, p75, mean, mx, sd = _stats(rtts)
     run = dict(zip(
         ("ts", "target", "sent", "recv", "loss_pct",
          "rtt_min", "rtt_p25", "rtt_median", "rtt_p75", "rtt_avg", "rtt_max", "rtt_stddev"),
-        # sent == 0 means fping produced no result line for this target at all (unresolvable,
-        # or it failed outright). That is total failure to reach it, not a clean run -- reporting
-        # 0.0 here made a target that stopped resolving read as permanently healthy.
-        (ts, target, sent, recv, 100.0 * (sent - recv) / sent if sent else 100.0,
+        (ts, target, sent, recv, 100.0 * (sent - recv) / sent if sent else None,
          mn, p25, p50, p75, mean, mx, sd)))
+    run.update(timed_out=sent - recv, late=late, late_pct=100.0 * late / sent if sent else None)
     return run, rtts
 
 
 def collect(conn) -> None:
+    global _path, _path_since
     ts = time.time()
-    results = _run_fping()
-    runs: list[tuple[str, dict]] = []
-    for target in config.TARGETS:
-        run, _rtts = _build_run(ts, target, results.get(target, []))
-        runs.append((target, run))
+    path = ping_path.resolve()
+    gateway = path.gateway
+    incidents.set_ping_path(path.iface, gateway, config.PING_TIMEOUT_MS, config.PING_LATE_MS)
+    if path != _path:
+        _path_since = time.monotonic()
+        # Neither an outage nor a recovery hold should straddle two paths.
+        for target in _path.targets:
+            for name in ("ping.loss", "ping.loss_run", "ping.rtt_med", "ping.late"):
+                incidents.evaluate(conn, name, target, None, ts)
+        _path = path
+    if not path.targets and not path.missing_gateway:
+        return
+    try:
+        results = _run_fping() if path.targets else {}
+    except OSError as exc:
+        results = {}
+        reason = f"fping unavailable ({type(exc).__name__})"
+    else:
+        missing = [target for target in path.targets if not results.get(target)]
+        reason = (f"no fping result for {len(missing)}/{len(path.targets)} targets "
+                  f"({', '.join(missing[:3])})") if missing else None
+        if path.missing_gateway:
+            reason = "gateway unavailable" + (f", {reason}" if reason else "")
+    signals.report_probe("ping", reason)
+    events.edge(conn, bool(reason), "ping:unmeasured", source="ping", severity="warn",
+                event="ping-unmeasured", detail=reason or "", clear_detail="all targets measured")
+    # Process the gateway first even when listed last and the registry is close
+    # to capacity. Construct all comparisons before evaluating any one target.
+    targets = sorted(path.targets, key=lambda t: t != gateway)
+    runs = [(t, _build_run(ts, t, results.get(t, []))[0]) for t in targets]
+    measured = [("ping.gateway_loss" if t == gateway else "ping.loss", t, run["loss_pct"])
+                for t, run in runs if run["loss_pct"] is not None][:CONTEXT_MAX + 1]
+    gateway_late = [("ping.gateway_late", t, run["late_pct"])
+                    for t, run in runs if t == gateway and run["late_pct"] is not None]
 
     # Feed the detector off values already computed -- no extra probing. loss is fed as the
     # run aggregate (sent/recv over the whole fping cycle), never a single ping, which would
@@ -109,6 +174,13 @@ def collect(conn) -> None:
     # with a cold baseline.
     for target, run in runs:
         loss = run["loss_pct"]
-        incidents.evaluate(conn, "ping.loss", target, loss, ts)
-        incidents.evaluate(conn, "ping.loss_run", target, loss, ts)
-        incidents.evaluate(conn, "ping.rtt_med", target, run["rtt_median"], ts)
+        context = [p for p in measured if p[1] != target or p[1] == gateway][:CONTEXT_MAX]
+        # Keep the two outcomes side by side even when one has no incident.
+        late = run["late_pct"]
+        loss_context = ([("ping.late", target, late)] + context)[:CONTEXT_MAX] if run["recv"] else context
+        own_loss = [("ping.loss", target, loss)] if target != gateway and loss is not None else []
+        late_context = (gateway_late + own_loss + context)[:CONTEXT_MAX]
+        incidents.evaluate(conn, "ping.loss", target, loss, ts, context=loss_context)
+        incidents.evaluate(conn, "ping.loss_run", target, loss, ts, context=loss_context)
+        incidents.evaluate(conn, "ping.rtt_med", target, run["rtt_median"], ts, context=context)
+        incidents.evaluate(conn, "ping.late", target, late, ts, context=late_context)

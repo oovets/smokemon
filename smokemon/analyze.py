@@ -84,16 +84,24 @@ def classify_targets(ping_data: dict) -> dict[str, list[str]]:
 # ---------- correlation + shared formatting ----------
 
 # detect.py stores severity as the rule's word; ordering and the numeric paging bar
-# (config.NOTIFY_MIN_SEVERITY, 1-3) both need a rank, so the mapping lives here rather than
+# (config.NOTIFY_MIN_SEVERITY, 1-4) both need a rank, so the mapping lives here rather than
 # being re-guessed by every surface that sorts or gates on it.
-SEVERITY_RANK = {"info": 0, "warn": 1, "error": 2, "crit": 3}
+SEVERITY_RANK = {"info": 1, "warn": 2, "warning": 2, "error": 3, "err": 3, "crit": 4,
+                 "critical": 4, "fatal": 4}
 
 
 def severity_rank(severity: str | None) -> int:
-    """Numeric rank for a stored severity word. Unknown words rank as 'warn' rather than 0 --
-    a rule severity this build does not recognise must not be silently dropped below the
-    paging bar."""
-    return SEVERITY_RANK.get(severity or "", 1)
+    """Shared 1..4 scale. Unknown words are visible at the warning level."""
+    if isinstance(severity, int):
+        return severity
+    return SEVERITY_RANK.get(str(severity or "").strip().lower(), 2)
+
+
+def unit(signal: str, entity: str = "") -> str:
+    if signal.startswith("app."):
+        return "s" if entity == "age" else ""
+    return {"ping.rtt_med": "ms", "wifi.rssi": "dBm", "net.err_rate": "/s", "host.temp": "°C"}.get(
+        signal, "%" if signal.startswith(("host.", "disk.", "ping.")) else "")
 
 
 def correlate_incidents(incidents: list[dict], window_s: float = 120.0) -> list[dict]:
@@ -153,3 +161,105 @@ def _dur(seconds: float) -> str:
         return f"{m}m" if s == 0 else f"{m}m{s:02d}s"
     h, m = divmod(m, 60)
     return f"{h}h{m:02d}m"
+
+
+def diagnosis(inc, context):
+    """Recommend a check only from observations captured with the incident."""
+    sig = inc["signal"]
+    if inc["state"] == "unknown":
+        return ("No recovery confirmed", "Check the last heartbeat and probe availability before assuming recovery.")
+    if sig.startswith("ping."):
+        gateway = next((p for p in context if p["signal"] == "ping.gateway_loss"), None)
+        peers = [p for p in context if p["signal"] == "ping.loss" and p["value"] is not None
+                 and p["entity"] != inc.get("entity")]
+        if sig == "ping.late":
+            first_hop = next((p for p in context if p["signal"] == "ping.gateway_late"), None)
+            if first_hop and (first_hop.get("value") or 0) > 0:
+                return ("Late replies also observed at the first hop",
+                        "Check the local link and router load before investigating the uplink.")
+            return ("Replies arrived after the late threshold",
+                    "Compare first-hop timing with the target. Check loss separately for unanswered probes.")
+        if sig.startswith("ping.loss") and any(t["transition"] == "reopen" for t in inc.get("transitions", ())):
+            return ("Repeated bursts exceeded the loss threshold",
+                    "Check each opening separately. The first gateway sample only describes the first burst.")
+        if gateway and gateway["entity"] == inc.get("entity"):
+            if gateway["value"] == 100:
+                return ("Gateway unreachable", "Compare neighbours on this LAN, then check link and power.")
+            return ("Gateway performance degraded", "Check latency, packet loss and the local link.")
+        if gateway and gateway["value"] == 0:
+            if any(p["value"] == 0 for p in peers):
+                return (
+                    "Gateway and another target responded",
+                    "Compare this target from another site and check the service.",
+                )
+            if (
+                peers
+                and all(p["value"] == 100 for p in peers)
+                and sig.startswith("ping.loss")
+                and inc["worst_value"] == 100
+            ):
+                return (
+                    "Multiple targets unreachable beyond a responding gateway",
+                    "Check the router uplink and compare the same targets from another site.",
+                )
+            if not inc.get("ping_iface"):
+                return ("Gateway replied, interface unconfirmed",
+                        "Verify that both checks used the same interface and check the reply timeout.")
+            return ("Gateway responded at onset", "Compare late replies and test another target on this interface.")
+        if gateway and gateway["value"] == 100:
+            return ("Gateway also unreachable", "Compare neighbours on this LAN, then check link and power.")
+        return ("Network disturbance", "Check gateway reachability, link errors and another target.")
+    if sig.startswith("disk."):
+        return ("Storage pressure", "Check free space, inodes and recent file growth on this mount.")
+    if sig.startswith("app."):
+        return ("Application check failed", "Check the last successful job and service logs on this node.")
+    if sig.startswith("wifi."):
+        return ("Weak wireless signal", "Check power, antenna and access point coverage.")
+    if sig == "host.temp":
+        return ("Temperature above limit", "Check cooling, CPU load and throttling events.")
+    return ("Host anomaly", "Compare the captured measurements with nearby events and the node baseline.")
+
+
+def problems(rows, window_s=120):
+    """Group related network symptoms. Never merge unrelated sites by time alone.
+
+    Preserve individual UIDs and host failures. A common target (or the same node)
+    plus a close onset links network symptoms within an explicitly configured site.
+    """
+    partitions = {}
+    losses = {}
+    groups = []
+    for inc in sorted(rows, key=lambda x: (x["opened_ts"], x["uid"])):
+        site = inc.get("site")
+        node = inc["node"]
+        target = inc.get("entity")
+        network = inc["signal"].startswith("ping.")
+        keys = []
+        if network:
+            keys.append(("node", node, inc["state"]))
+            if site and target:
+                keys.append(("site", site, target, inc["state"]))
+        group = next(
+            (partitions[k] for k in keys if k in partitions and inc["opened_ts"] - partitions[k]["start"] <= window_s),
+            None,
+        )
+        # A partial loss can escalate into total loss much later. As long as
+        # both rules are active on that target they describe the same outage.
+        is_loss = inc["signal"] in ("ping.loss", "ping.loss_run") and inc["state"] == "ongoing"
+        if is_loss:
+            group = losses.get((node, target), group)
+        if group is None:
+            group = {"start": inc["opened_ts"], "members": []}
+            groups.append(group)
+        if is_loss:
+            losses[(node, target)] = group
+        for k in keys:
+            partitions[k] = group
+        group["members"].append(inc)
+    for group in groups:
+        members = group["members"]
+        root = max(members, key=lambda i: (severity_rank(i["severity"]), -i["opened_ts"]))
+        group["root"] = root
+        group["nodes"] = sorted({i["node"] for i in members})
+        group["severity"] = severity_rank(root["severity"])
+    return sorted(groups, key=lambda g: (-g["severity"], -g["start"]))

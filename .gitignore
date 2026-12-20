@@ -171,6 +171,9 @@ venv.bak/
 # ...except the pages whose source of truth IS docs/: they have no root counterpart for
 # docs.sh to copy, so the blanket ignore above would silently drop them from the repo.
 !/docs/detector-spec.md
+!/docs/storage.md
+!/docs/operations.md
+!/docs/openwrt.md
 
 # mypy
 .mypy_cache/

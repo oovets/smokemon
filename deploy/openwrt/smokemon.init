@@ -1,0 +1,19 @@
+#!/bin/sh /etc/rc.common
+START=98
+STOP=10
+USE_PROCD=1
+
+start_service() {
+    local desk target
+    desk=$(uci -q get smokemon.main.desk)
+    target=$(uci -q get smokemon.main.target)
+    procd_open_instance
+    procd_set_param command /bin/sh /usr/lib/smokemon/sender.sh
+    # procd defaults HOME to /. Dropbear reads the pinned keys under HOME.
+    procd_set_param env HOME=/root SMOKEMON_DESK="$desk" SMOKEMON_TARGET="$target"
+    procd_set_param stderr 1
+    # Allow a slow sample (six individually bounded pings plus DNS) to end.
+    procd_set_param term_timeout 30
+    procd_set_param respawn 3600 5 5
+    procd_close_instance
+}

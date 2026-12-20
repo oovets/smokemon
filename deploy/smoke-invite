@@ -1,0 +1,6 @@
+#!/bin/sh
+# Keep SQLite files owned by the hub user even when invoked with sudo.
+set -eu
+exec /usr/sbin/runuser -u __USER__ -- /usr/bin/env -i \
+    PATH=/usr/bin:/bin SMOKEMON_ENV_FILE=__ENV_FILE__ \
+    /usr/bin/python3 -I __AGENT__ invite "$@"

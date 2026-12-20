@@ -36,7 +36,7 @@ def test_summarize_gates_on_severity():
         {"uid": "b", "signal": "loss", "entity": "1.1.1.1", "severity": "crit",
          "opened_ts": 1_000_100.0, "duration_s": 30.0, "state": "closed"},
     ]
-    title, body = notify.summarize_incidents(incidents, node="app01", min_severity=2)
+    title, body = notify.summarize_incidents(incidents, node="app01", min_severity=3)
     assert "app01" in title and "1.1.1.1" in title
     assert "crit" in body
     assert "tailscale" not in body            # warn ranks below the bar, filtered out
@@ -77,3 +77,37 @@ def test_alert_from_db_silent_when_clear(tmp_db, ts0, monkeypatch):
     monkeypatch.setattr(notify, "send", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not send")))
     assert notify.alert_from_db(conn, ts0 - 60, ts0 + 60, min_severity=2) == 0
     conn.close()
+
+
+def test_digest_notify_uses_real_node_site_units_and_uncertain_state(seed, monkeypatch):
+    from smokemon import config
+
+    captured = []
+    monkeypatch.setattr(config, "PUBLIC_URL", "https://monitor.example")
+    monkeypatch.setattr(notify, "send", lambda title, body, url: captured.append((title, body)) or True)
+    seed.heartbeat("edge", 990, site="North")
+    seed.incident("edge", "disk1", signal="disk.used_pct", entity="/", severity="error",
+                  opened_ts=10, worst_value=95)
+    schema.insert(seed.conn, "incidents", [{"ts": 950, "uid": "disk1", "transition": "stale",
+                  "signal": "disk.used_pct", "severity": "info", "duration_s": 940, "opened_ts": 10}], node="edge")
+    seed.conn.commit()
+    assert notify.alert_from_db(seed.conn, 900, 1000, min_severity=4) == 0
+    assert notify.alert_from_db(seed.conn, 900, 1000, min_severity=3) == 1
+    title, body = captured[0]
+    assert "North/edge" in title and "95%" in body and "unknown (probe silent)" in body
+    assert "ongoing" not in body and "closed" not in body and "940s" not in body
+    assert "https://monitor.example/#incident=disk1" in body
+
+
+def test_digest_notify_does_not_send_muted_or_unselected_nodes(seed, monkeypatch):
+    from smokemon import config, triage
+
+    monkeypatch.setattr(notify, "send", lambda *a, **k: (_ for _ in ()).throw(AssertionError("unexpected send")))
+    for name in ("left", "right"):
+        seed.heartbeat(name, 990)
+        seed.incident(name, name, opened_ts=10, severity="crit")
+    assert notify.alert_from_db(seed.conn, 900, 1000) == 0
+    monkeypatch.setattr(config, "ALERT_MUTE", ["l*"])
+    assert notify.alert_from_db(seed.conn, 900, 1000, node="left") == 0
+    triage.record(seed.conn, {"action": "ack", "uid": "right"}, now=995)
+    assert notify.alert_from_db(seed.conn, 900, 1000, node="right") == 0

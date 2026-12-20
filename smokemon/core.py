@@ -50,20 +50,22 @@ def _set_aside_if_stale(path: str) -> None:
         return   # unreadable or not a database; let the normal open path report it
     try:
         found = probe.execute("PRAGMA user_version").fetchone()[0]
-    except sqlite3.Error:
-        found = 0
     finally:
         probe.close()
     if found >= SCHEMA_VERSION:
         return
     aside = f"{path}.old-v{found}"
+    number = 0
+    while any(os.path.exists(aside + suffix) for suffix in ("", "-wal", "-shm")):
+        number += 1
+        aside = f"{path}.old-v{found}.{number}"
     for suffix in ("", "-wal", "-shm"):
         try:
             if os.path.exists(path + suffix):
                 os.replace(path + suffix, aside + suffix)
         except OSError as e:
             log(f"schema: could not set aside {path + suffix}: {e}")
-            return
+            raise
     log(f"schema: database was v{found}, need v{SCHEMA_VERSION}; kept previous file at {aside}")
 
 
@@ -73,13 +75,14 @@ def connect(path: str, timeout: float = 30, check_same_thread: bool = True) -> s
     it reports (host.py reads /proc/<pid>/stat field 21), so cache_size / mmap_size
     tuning would both bloat the number and confuse the report. Defaults SQLite picks
     for cache_size (~2 MB) are already fine for our workload."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     _set_aside_if_stale(path)
     conn = sqlite3.connect(path, timeout=timeout, check_same_thread=check_same_thread)
     conn.execute("PRAGMA journal_mode=WAL")     # concurrent read while a writer holds the file
     conn.execute("PRAGMA synchronous=NORMAL")   # half the fsyncs of FULL; still durable on WAL
     conn.execute("PRAGMA busy_timeout=10000")   # 10s grace before reads/writes raise OperationalError
-    conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
+        conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     return conn
 
 

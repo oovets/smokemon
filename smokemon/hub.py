@@ -1,6 +1,6 @@
 """Central ingest server (runs on the hub). Receives delta batches from nodes' shipper
 via POST /ingest and writes a hub DB (same schema + node + src_id). Idempotent via
-UNIQUE(node,src_id) + INSERT OR IGNORE in one transaction. Stdlib http.server."""
+UNIQUE(node,generation,src_id) + conflict handling in one transaction. Stdlib http.server."""
 
 import collections
 import hmac
@@ -12,7 +12,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import alerts, config, core, hubapi, notify, schema
+from . import alerts, config, core, enroll, hubapi, notify, schema, storage, triage
 
 _conn = None              # writer connection: ingest + housekeeping, guarded by _lock
 _lock = threading.Lock()  # serialize writes to the single sqlite connection
@@ -63,48 +63,67 @@ def _ingest_snapshot(now: float | None = None) -> list[tuple[float, int, int, in
         return events
 
 
-def _insert_std(conn, table, node, columns, rows) -> int:
-    """Generic INSERT OR IGNORE; id -> src_id, node taken from the row's own node (with
-    payload node as fallback).
+def _insert_std(conn, table, node, columns, rows, generation="legacy", scoped=False) -> int:
+    """Keep replay idempotent on either side of the retention boundary.
 
-    Runs a single executemany() (much faster on Pi-class hardware) and returns the number of
-    rows actually inserted (computed via total_changes delta around the call)."""
-    cols = _hub_cols[table]
-    body = [c for c in columns if c not in ("id", "node") and c in cols]
+    Only an actual duplicate is silently skipped. A malformed row must roll back the POST
+    rather than be acknowledged and lost. rowcount excludes any projection trigger writes.
+    """
+    if scoped and (not isinstance(columns, list) or columns.count("node") > 1):
+        raise ValueError("invalid column list")
+    body = [c for c in schema.columns(table) if c in columns]
     idx = [columns.index(c) for c in body]
     id_i = columns.index("id")
     node_i = columns.index("node") if "node" in columns else None
-    insert_cols = body + ["node", "src_id"]
-    sql = f"INSERT OR IGNORE INTO {table} ({','.join(insert_cols)}) VALUES ({','.join('?' * len(insert_cols))})"
+    insert_cols = ["node", "generation", "src_id", *body]
+    sql = (f"INSERT INTO {table} ({','.join(insert_cols)}) SELECT {','.join('?' * len(insert_cols))} "
+           "WHERE ?3 > COALESCE((SELECT hi FROM ship_retired "
+           "WHERE node=?1 AND generation=?2 AND table_name=? AND lo<=?3 ORDER BY lo DESC LIMIT 1), 0) "
+           "ON CONFLICT(node,generation,src_id) DO NOTHING")
 
     def _row_args(r):
         row_node = r[node_i] if node_i is not None and r[node_i] is not None else node
-        return [r[i] for i in idx] + [row_node, r[id_i]]
+        if scoped and row_node != node:
+            raise PermissionError("row belongs to a different node")
+        if not isinstance(r[id_i], int) or r[id_i] <= 0 or not row_node:
+            raise ValueError("invalid delivery identity")
+        return [row_node, generation, r[id_i], *(r[i] for i in idx), table]
 
-    before = conn.total_changes
-    conn.executemany(sql, (_row_args(r) for r in rows))
-    return conn.total_changes - before
+    return conn.executemany(sql, (_row_args(r) for r in rows)).rowcount
 
 
-def ingest(payload: dict, wire_bytes: int = 0, raw_bytes: int = 0) -> dict:
+def ingest(payload: dict, wire_bytes: int = 0, raw_bytes: int = 0, *, node_key: str | None = None) -> dict:
     global _last_prune
     node, tables = payload["node"], payload["tables"]
+    generation = payload.get("generation", "legacy")
+    if not isinstance(generation, str) or not 1 <= len(generation) <= 64:
+        raise ValueError("invalid source generation")
     counts: dict[str, int] = {}
     with _lock:
         try:
-            _conn.execute("BEGIN")
+            _conn.execute("BEGIN IMMEDIATE" if node_key is not None else "BEGIN")
+            if node_key is not None:
+                # Check inside the same transaction as the write, including revocations.
+                principal = enroll.lookup(_conn, node_key)
+                if principal is None or principal != node:
+                    raise PermissionError("node credential does not match")
             for table in schema.STD_TABLES:
                 if table not in tables:
                     continue
                 t = tables[table]
-                counts[table] = _insert_std(_conn, table, node, t["columns"], t["rows"])
+                counts[table] = _insert_std(_conn, table, node, t["columns"], t["rows"], generation,
+                                            scoped=node_key is not None)
             # record actual wire cost of this push (measured, not estimated) for the cost view
             now = time.time()
             _conn.execute("INSERT INTO ingest_log (ts, node, wire_bytes, raw_bytes, rows) VALUES (?,?,?,?,?)",
                           (now, node, wire_bytes, raw_bytes, sum(counts.values())))
-            if now - _last_prune > 3600:  # hourly, in-band under the same lock
-                _conn.execute("DELETE FROM ingest_log WHERE ts < ?", (now - _INGEST_LOG_RETENTION_S,))
-                _last_prune = now
+            if now - _last_prune > 3600:
+                # Bound work per POST even when starting up with a long maintenance backlog.
+                removed = _conn.execute("DELETE FROM ingest_log WHERE rowid IN ("
+                                        "SELECT rowid FROM ingest_log WHERE ts < ? ORDER BY ts LIMIT ?)",
+                                        (now - _INGEST_LOG_RETENTION_S, config.HUB_PRUNE_BATCH)).rowcount
+                if removed < config.HUB_PRUNE_BATCH:
+                    _last_prune = now
             _conn.commit()
         except Exception:
             _conn.rollback()
@@ -172,9 +191,13 @@ _CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 
 def _ro_call(fn):
-    """Run a read-only query under the read lock against the read-only connection."""
+    """Keep all reads for a response on one WAL snapshot during concurrent ingest."""
     with _read_lock:
-        return fn(_ro_conn)
+        _ro_conn.execute("BEGIN")
+        try:
+            return fn(_ro_conn)
+        finally:
+            _ro_conn.rollback()
 
 
 def _cached(key: str, producer, ttl: float | None = None):
@@ -258,6 +281,10 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             _request_sem.release()
 
+    def _install_enabled(self):
+        return (enroll.allowed_address(self.client_address[0]) and _ingest_secret() is not None
+                and enroll.enabled(config.PUBLIC_URL, config.ENROLL_ARCHIVE))
+
     def _do_get(self) -> None:
         """Read-only S2/S3 surfaces. Reads go through a dedicated read-only connection under
         _read_lock; WAL lets them run concurrently with ingest instead of queuing behind the
@@ -266,6 +293,12 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(u.query)
         hours = _clamp_hours(qs)
         try:
+            if u.path in ("/install", "/install/smokemon.pyz"):
+                if self.path != u.path or not self._install_enabled():
+                    return self._send(404, {"error": "not found"})
+                script = u.path == "/install"
+                content_type = "text/plain; charset=utf-8" if script else "application/octet-stream"
+                return self._send_bytes(200, enroll.download(script), content_type, {"X-Content-Type-Options": "nosniff"})
             if u.path == "/metrics":
                 text = _cached("metrics",
                                lambda: _ro_call(hubapi.prometheus),
@@ -278,28 +311,41 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/health":
                 return self._send(200, {"ok": True, "service": "smokemon-hub"})
             if u.path == "/api/nodes":
-                with _read_lock:
-                    return self._send(200, {"nodes": hubapi.nodes(_ro_conn)})
+                return self._send(200, {"nodes": _ro_call(hubapi.nodes)})
             if u.path == "/api/fleet":
                 # short TTL: the live grid polls this every ~5s; caching collapses concurrent
                 # viewers/tabs onto one liveness pass without feeling stale.
                 data = _cached("fleet", lambda: {"fleet": _ro_call(hubapi.fleet)}, ttl=3.0)
                 return self._send(200, data)
+            if u.path == "/api/storage":
+                return self._send(200, _ro_call(storage.diagnostics))
+            if u.path == "/api/overview":
+                data = _cached("overview",lambda: _ro_call(hubapi.overview), ttl=3)
+                return self._send(200, {**data, "can_operate":bool(config.OPERATOR_TOKEN)})
+            if u.path == "/api/trends":
+                node = qs.get("node",[""])[0]
+                if not node:
+                    return self._send(400,{"error":"choose a node"})
+                data = _cached(f"trends:{hours}:{node}",lambda: _ro_call(lambda c:hubapi.trends(c,node,hours)))
+                return self._send(200,data)
             if u.path == "/api/incidents":
                 node = qs.get("node", [""])[0]
                 min_sev = _clamp_int(qs, "min_severity", 1, 1, 4)
                 limit = _clamp_int(qs, "limit", 200, 1, 1000)
+                offset = _clamp_int(qs,"offset",0,0,1000000)
+                scope = qs.get("scope",["all"])[0]
+                if scope not in ("all","active","history"):
+                    return self._send(400,{"error":"bad scope"})
                 data = _cached(
-                    f"incidents:{node}:{min_sev}:{hours}:{limit}",
+                    f"incidents:{node}:{min_sev}:{hours}:{limit}:{scope}:{offset}",
                     lambda: _ro_call(lambda c: hubapi.incidents_feed(
-                        c, hours, node or None, min_sev, limit)))
+                        c, hours, node or None, min_sev, limit, scope=scope, offset=offset)),ttl=3)
                 return self._send(200, data)
             if u.path == "/api/incident":
                 uid = qs.get("uid", [""])[0]
                 # Not cached: uid is free-form caller input, so every distinct value would claim
                 # a cache slot, and a single incident lookup is cheap enough not to need one.
-                with _read_lock:
-                    inc = hubapi.incident_detail(_ro_conn, uid)
+                inc = _ro_call(lambda c: hubapi.incident_detail(c,uid))
                 if inc is None:
                     return self._send(404, {"error": "no such incident"})
                 return self._send(200, inc)
@@ -349,6 +395,47 @@ class Handler(BaseHTTPRequestHandler):
             _request_sem.release()
 
     def _do_post(self) -> None:
+        u = urlparse(self.path)
+        if self.path == "/api/enroll":
+            if not self._install_enabled():
+                return self._send(404, {"error": "not found"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 2048:
+                    return self._send(413, {"error": "invalid length"})
+                claim = json.loads(self.rfile.read(length))
+                with _lock:
+                    status, reply = enroll.register(_conn, claim)
+                return self._send(status, reply)
+            except (TypeError, ValueError, RecursionError):
+                return self._send(400, {"error": "invalid enrollment"})
+            except _CLIENT_GONE:
+                return None
+            except Exception:
+                # No credentials or raw input in logs.
+                return self._send(503, {"error": "enrollment unavailable"})
+        if u.path == "/api/actions":
+            token = config.OPERATOR_TOKEN
+            if not token:
+                return self._send(403,{"error":"operator actions disabled"})
+            supplied = self.headers.get("Authorization","").encode()
+            if not hmac.compare_digest(supplied, ("Bearer "+token).encode()):
+                return self._send(401,{"error":"operator token rejected"})
+            try:
+                length = int(self.headers.get("Content-Length","0"))
+                if not 0 < length <= 16384:
+                    return self._send(413,{"error":"invalid length"})
+                payload = json.loads(self.rfile.read(length))
+                with _lock:
+                    data = triage.record(_conn,payload)
+                with _resp_meta_lock:
+                    _resp_cache.clear()
+                return self._send(200,data)
+            except (ValueError,TypeError,RecursionError):
+                return self._send(400,{"error":"invalid action, target or note"})
+            except Exception as e:
+                core.log(f"operator action failed: {e!r}")
+                return self._send(500,{"error":"could not save action"})
         if self.path != "/ingest":
             return self._send(404, {"error": "not found"})
         # Fail closed: refuse ingest entirely when no real secret is configured, so an empty/
@@ -360,8 +447,15 @@ class Handler(BaseHTTPRequestHandler):
         # raises TypeError on a non-ASCII header value and int() raises ValueError on a
         # non-numeric one, and either escaping here is an uncaught traceback per request.
         try:
-            if not hmac.compare_digest(self.headers.get("X-Smokemon-Key", ""), secret):
-                return self._send(401, {"error": "unauthorized"})
+            supplied = self.headers.get("X-Smokemon-Key", "")
+            node_key = None
+            if not hmac.compare_digest(supplied.encode(), secret.encode()):
+                # Authenticate before reading or inflating a potentially large POST.
+                with _lock:
+                    principal = enroll.lookup(_conn, supplied)
+                if principal is None:
+                    return self._send(401, {"error": "unauthorized"})
+                node_key = supplied
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except (TypeError, ValueError):
@@ -376,7 +470,11 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     return self._send(413, {"error": "decompressed body too large"})
             # wire_bytes = what actually crossed the network (compressed); raw_bytes = decoded size
-            counts = ingest(json.loads(body), wire_bytes=len(compressed), raw_bytes=len(body))
+            counts = ingest(json.loads(body), wire_bytes=len(compressed), raw_bytes=len(body), node_key=node_key)
+        except PermissionError:
+            return self._send(403, {"error": "node mismatch"})
+        except (ValueError, KeyError, TypeError, IndexError, RecursionError):
+            return self._send(400, {"error": "invalid ingest payload"})
         except _CLIENT_GONE:
             return None  # node dropped the connection mid-push - the shipper will retry next drain
         except Exception as e:  # noqa: BLE001
@@ -388,32 +486,34 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def _alert_loop() -> None:
-    """Background alert pass. Reuses the same detector the Risk tab shows; tracks every firing
-    alert in alert_state (powering the dashboard's firing-since), and pushes the page-able subset
-    (not muted, and only when a notify URL is set) to the webhook. With no NOTIFY_URL this is a
-    pure tracker that sends nothing. Locking mirrors the GET path: reads under _read_lock (WAL,
-    concurrent with ingest), the small alert_state writes under _lock, and the webhook POST
-    outside every lock so a slow/blocked notify endpoint can never stall intake. Never lets an
-    exception kill the loop."""
-    while True:
-        time.sleep(max(5.0, config.ALERT_EVAL_INTERVAL))
+def _alert_pass(now):
+    # Read a consistent snapshot. Never let a slow webhook hold a DB lock.
+    active, state = _ro_call(lambda c: (alerts.evaluate(c, now, include_health=True), alerts.load_state(c, now)))
+    firing, resolved = alerts.plan(active, state, now)
+    page_firing = alerts.to_page(firing)
+    page_resolved = alerts.to_page(resolved) if config.ALERT_NOTIFY_RESOLVED else []
+    title, body = alerts.render(page_firing, page_resolved)
+    sent = notify.send(title, body) if title else False
+    notified = {a["key"] for a in page_firing} if sent else set()
+    retry = set() if sent else {a["key"] for a in page_resolved}
+    # An expired rule is no longer active, but is never evidence of recovery.
+    remove = [a for a in resolved if a["key"] not in retry]
+    remove.extend({"key": k} for k, row in state.items() if row["retired"])
+    with _lock, _conn:
+        alerts.persist(_conn, active, remove, notified, now)
+
+
+def _maintenance_pass(now):
+    with _lock:
+        return storage.prune_hub(_conn, now=now)
+
+
+def _background(stop, seconds, task):
+    while not stop.wait(max(5.0, seconds)):
         try:
-            now = time.time()
-            with _read_lock:
-                current = alerts.evaluate(_ro_conn, now)
-            with _lock:
-                state = alerts.load_state(_conn)
-            firing, resolved = alerts.plan(current, state, now)
-            page_firing = alerts.to_page(firing)
-            page_resolved = alerts.to_page(resolved)
-            title, body = alerts.render(page_firing, page_resolved)
-            sent = notify.send(title, body) if title else False
-            notified = {a["key"] for a in page_firing} if sent else set()
-            with _lock:  # persist ALL current (tracks firing-since) + drop ALL resolved
-                alerts.persist(_conn, current, resolved, notified, now)
-        except Exception as e:  # noqa: BLE001
-            core.log(f"alert loop error: {e!r}")
+            task(time.time())
+        except Exception as e:
+            core.log(f"{task.__name__} failed: {e!r}")
 
 
 def main() -> int:
@@ -425,28 +525,47 @@ def main() -> int:
     # Dashboard/API reads use a separate read-only connection (opened after the schema exists)
     # so GETs read under WAL without contending on the writer's lock.
     _ro_conn = core.connect_ro(config.HUB_DB)
-    _hub_cols.update({t: {r[1] for r in _conn.execute(f"PRAGMA table_info({t})").fetchall()}
-                      for t in schema.STD_TABLES})
+    _hub_cols.update(
+        {t: {r[1] for r in _conn.execute(f"PRAGMA table_info({t})").fetchall()} for t in schema.STD_TABLES}
+    )
+    stop = threading.Event()
+    workers = []
+
+    def schedule(seconds, task):
+        worker = threading.Thread(target=_background, args=(stop, seconds, task), daemon=True, name=task.__name__)
+        workers.append(worker)
+        worker.start()
+
+    if config.HUB_RETENTION_DAYS > 0:
+        schedule(config.HUB_PRUNE_INTERVAL, _maintenance_pass)
     if config.ALERT_TRACK or config.NOTIFY_URL:  # background alert pass (track always, page if URL)
-        threading.Thread(target=_alert_loop, name="smokemon-alerts", daemon=True).start()
+        schedule(config.ALERT_EVAL_INTERVAL, _alert_pass)
         if config.NOTIFY_URL:
-            core.log(f"alert delivery on: every {config.ALERT_EVAL_INTERVAL:.0f}s "
-                     f"-> {config.NOTIFY_KIND or notify.detect_kind(config.NOTIFY_URL)} "
-                     f"(min severity {config.NOTIFY_MIN_SEVERITY})")
+            core.log(
+                f"alert delivery on: every {config.ALERT_EVAL_INTERVAL:.0f}s "
+                f"-> {config.NOTIFY_KIND or notify.detect_kind(config.NOTIFY_URL)} "
+                f"(min severity {config.NOTIFY_MIN_SEVERITY})"
+            )
         else:
-            core.log(f"alert tracking on: every {config.ALERT_EVAL_INTERVAL:.0f}s "
-                     "(delivery off - no SMOKEMON_NOTIFY_URL)")
+            core.log(
+                f"alert tracking on: every {config.ALERT_EVAL_INTERVAL:.0f}s (delivery off - no SMOKEMON_NOTIFY_URL)"
+            )
     srv = ThreadingHTTPServer((config.HUB_BIND, config.HUB_PORT), Handler)
-    core.log(f"hub listening on {config.HUB_BIND}:{config.HUB_PORT} db={config.HUB_DB} "
-             "(dashboard GET / · POST /ingest · GET /metrics /api/fleet /api/incidents "
-             "/api/incident /api/density /api/logs /api/nodes /api/inventory "
-             "/api/hub-health /api/cost /api/ingest-rate)")
+    core.log(
+        f"hub listening on {config.HUB_BIND}:{config.HUB_PORT} db={config.HUB_DB} "
+        "(dashboard GET / · POST /ingest · GET /metrics /api/fleet /api/incidents "
+        "/api/incident /api/density /api/logs /api/nodes /api/inventory "
+        "/api/hub-health /api/cost /api/ingest-rate)"
+    )
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         srv.server_close()
+        for worker in workers:
+            worker.join()
         _conn.close()
         if _ro_conn is not None:
             _ro_conn.close()

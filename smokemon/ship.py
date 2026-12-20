@@ -1,6 +1,6 @@
 """Ship new rows (delta by ascending id) from the node's local DB to the hub's /ingest.
-A local ship_state(table_name,last_id) cursor advances only on HTTP 200; the hub is
-idempotent (UNIQUE(node,src_id)) so optimistic advancement is safe.
+A local ship_state(dest,table_name,last_id) cursor advances only on an acknowledged POST.
+The hub deduplicates on (node, generation, src_id), including after retention.
 
 This module owns both halves of shipping: the transport (gather/compress/post) and the
 decision of when to run it (tick). Keeping them together is deliberate -- there must be
@@ -90,7 +90,7 @@ def _last(conn, dest: str, table: str) -> int:
 
 def _set_last(conn, dest: str, table: str, value: int) -> None:
     conn.execute("INSERT INTO ship_state (dest,table_name,last_id) VALUES (?,?,?) "
-                 "ON CONFLICT(dest,table_name) DO UPDATE SET last_id=excluded.last_id",
+                 "ON CONFLICT(dest,table_name) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)",
                  (dest, table, value))
 
 
@@ -110,13 +110,23 @@ def _ordered_tables() -> tuple[str, ...]:
     return priority + rest
 
 
+def _batch_limit(table: str) -> int:
+    # 2,000 x 16 KiB excerpts in one backlog POST would use several times the agent's RSS
+    # budget during JSON encoding. Bound these separately and keep draining in order.
+    limit = max(1, config.SHIP_BATCH)
+    if table == "log_excerpts":
+        cap = config.LOGEXCERPT_MAX_BYTES
+        return min(limit, max(1, 1048576 // cap)) if cap > 0 else 1
+    return limit
+
+
 def gather(conn, dest: str) -> tuple[dict, dict]:
     payload: dict[str, dict] = {}
     maxids: dict[str, int] = {}
     for t in _ordered_tables():
         last = _last(conn, dest, t)
         try:
-            cur = conn.execute(f"SELECT * FROM {t} WHERE id>? ORDER BY id LIMIT ?", (last, config.SHIP_BATCH))
+            cur = conn.execute(f"SELECT * FROM {t} WHERE id>? ORDER BY id LIMIT ?", (last, _batch_limit(t)))
         except sqlite3.OperationalError:
             continue  # table not present on this node yet
         cols = [d[0] for d in cur.description]
@@ -139,12 +149,16 @@ def _compress(payload: dict) -> bytes:
 def _post_body(url: str, secret: str, body: bytes) -> bool:
     req = urllib.request.Request(
         url, data=body, method="POST",
-        headers={"Content-Type": "application/json", "Content-Encoding": "gzip",
-                 "X-Smokemon-Key": secret})
+        headers={"Content-Type": "application/json", "Content-Encoding": "gzip"})
+    # Keep the ingestion credential off any redirect target.
+    req.add_unredirected_header("X-Smokemon-Key", secret)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
-            return resp.status == 200
-    except (urllib.error.URLError, OSError) as e:
+            # A login page or proxy fallback can be an HTTP 200 too. A replay legitimately
+            # inserts zero rows, so check the acknowledgement rather than its row count.
+            ack = json.loads(resp.read(8192))
+            return resp.status == 200 and isinstance(ack, dict) and ack.get("ok") is True
+    except (urllib.error.URLError, OSError, ValueError) as e:
         core.log(f"POST to {url} failed: {e!r}")
         return False
 
@@ -162,6 +176,7 @@ def drain(conn, hubs: list[tuple[str, str]] | None = None) -> int:
     hub's cursor untouched and drops it for the rest of this drain (retried next run) - it never
     blocks or rolls back another hub. Returns total rows shipped (summed across hubs)."""
     hubs = config.HUBS if hubs is None else hubs
+    generation = schema.generation(conn)
     total = 0
     active = [(u, s, config.hub_dest(u)) for u, s in hubs]
     while active and not core.stopping():
@@ -173,10 +188,10 @@ def drain(conn, hubs: list[tuple[str, str]] | None = None) -> int:
             payload, maxids = gather(conn, members[0][2])  # identical frontier -> identical payload
             if not payload:
                 continue  # group drained
-            body = _compress({"node": config.NODE, "tables": payload})
+            body = _compress({"node": config.NODE, "generation": generation, "tables": payload})
             rows_n = sum(len(t["rows"]) for t in payload.values())
             # No table filled a full batch -> this hub's backlog is drained after this round.
-            more = any(len(v["rows"]) >= config.SHIP_BATCH for v in payload.values())
+            more = any(len(v["rows"]) >= _batch_limit(t) for t, v in payload.items())
             for u, s, dest in members:
                 if not _post_body(u, s, body):
                     continue  # cursor unchanged; drop from active this drain

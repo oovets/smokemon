@@ -1,14 +1,19 @@
 """Single source of truth for the SQLite schema (node-side and hub-side).
 
-Each table's body columns are declared once; node DDL, hub DDL (adds node + src_id +
-UNIQUE for idempotent ingest), STD_TABLES and the generic INSERT all derive from it.
+Each table's body columns are declared once. Node DDL, hub DDL (adds generation and
+src_id for idempotent ingest), STD_TABLES and the generic INSERT all derive from it.
 Membership in _BODY is exactly "this table ships to the hub" -- node-local working state
 (incident_state, signal_baseline, log_cursors) is deliberately declared by its owning module
 instead, so the shipper never sees it."""
 
+import re
 import sqlite3
+import uuid
 
 from . import config
+
+PING_PATH = ("ping_iface", "ping_gateway", "ping_timeout_ms", "ping_late_ms")
+_PING_DDL = "ping_iface TEXT, ping_gateway TEXT, ping_timeout_ms INTEGER, ping_late_ms INTEGER"
 
 # Body = everything except `id INTEGER PRIMARY KEY` and the trailing node/src_id.
 _BODY = {
@@ -29,14 +34,15 @@ _BODY = {
                  "detector_version INTEGER, schema_version INTEGER, severity TEXT, "
                  "value REAL, threshold REAL, baseline REAL, baseline_mad REAL, z REAL, "
                  "peak_mode TEXT, worst_value REAL, comparison_direction TEXT, "
-                 "opened_ts REAL, duration_s REAL, n_samples INTEGER, detail TEXT",
+                 "opened_ts REAL, duration_s REAL, n_samples INTEGER, detail TEXT, "
+                 + _PING_DDL,
     # Evidence samples around an incident. phase: pre (from the in-memory ring at trip time) |
     # during (decimated) | post (recovery tail). Joined to incidents on (node, uid), NOT on a
     # rowid FK: the hub does not remap ids for this table, so a rowid reference would be
     # meaningless there. A sample arriving before its parent is valid but unjoined.
     "incident_samples": "ts REAL NOT NULL, uid TEXT NOT NULL, phase TEXT NOT NULL, "
                         "signal TEXT NOT NULL, entity TEXT, value REAL",
-    # Liveness + slow trend + detector self-observation. The only row a healthy node writes.
+    # Liveness + slow trend + detector self-observation. Periodic summaries even on a healthy node.
     # interval_s is carried IN the row so the hub derives staleness from what the node actually
     # does rather than from hub-side config -- one node may run a slower heartbeat without the
     # hub declaring it dead. agent_uptime_s is the only signal that catches a crash loop that
@@ -48,7 +54,10 @@ _BODY = {
                   "rss_mb REAL, cpu_pct REAL, load1 REAL, mem_used_pct REAL, "
                   "swap_used_pct REAL, temp_c REAL, throttle_bits INTEGER, "
                   "open_incidents INTEGER, signals INTEGER, signal_kb REAL, "
-                  "signal_drops INTEGER, ver TEXT",
+                  "signal_drops INTEGER, ver TEXT, site TEXT, signal_drops_interval INTEGER, "
+                  "probe_faults TEXT, ping_loss_pct REAL, ping_rtt_ms REAL, router_json TEXT, "
+                  "ping_late_pct REAL, ping_gateway_loss_pct REAL, ping_gateway_late_pct REAL, "
+                  + _PING_DDL,
     # event-driven, capped, redacted log tails (opt-in). reason = what triggered the capture;
     # dropped = bytes skipped by the drop-oldest cap; excerpt = redacted text (wire-gzipped by
     # the shipper). Written only on incident, never as a stream.
@@ -73,7 +82,8 @@ def columns(table: str) -> list[str]:
 def _node_ddl() -> str:
     parts = []
     for t, body in _BODY.items():
-        parts.append(f"CREATE TABLE IF NOT EXISTS {t} (id INTEGER PRIMARY KEY, {body}, node TEXT);")
+        # A ship cursor can outlive every row in the table. Plain ROWIDs are reusable after DELETE.
+        parts.append(f"CREATE TABLE IF NOT EXISTS {t} (id INTEGER PRIMARY KEY AUTOINCREMENT, {body}, node TEXT);")
         parts.append(f"CREATE INDEX IF NOT EXISTS ix_{t}_ts ON {t}(ts);")
         if t in _IX:
             parts.append(f"CREATE INDEX IF NOT EXISTS ix_{t}_{_IX[t]}_ts ON {t}({_IX[t]}, ts);")
@@ -88,7 +98,8 @@ def _hub_ddl() -> str:
     parts = []
     for t, body in _BODY.items():
         parts.append(f"CREATE TABLE IF NOT EXISTS {t} (id INTEGER PRIMARY KEY, {body}, "
-                     f"node TEXT, src_id INTEGER, UNIQUE(node, src_id));")
+                     "node TEXT, src_id INTEGER, generation TEXT NOT NULL DEFAULT 'legacy', "
+                     "UNIQUE(node, generation, src_id));")
         # (node, ts): per-node time-range scans (the fleet/risks per-node loaders) + GROUP BY node.
         parts.append(f"CREATE INDEX IF NOT EXISTS ix_{t}_node_ts ON {t}(node, ts);")
         # (ts): the dashboard runs many CROSS-node `WHERE ts >= ?` windows. Without a leading-ts
@@ -108,7 +119,85 @@ def _hub_ddl() -> str:
     # every row for one uid, without a node filter, so the existing (node, signal, ts) index
     # does not help.
     parts.append("CREATE INDEX IF NOT EXISTS ix_incidents_uid_ts ON incidents(uid, ts);")
+    # A compact receipt survives deletion of a payload. A contiguous stream of retired rows
+    # needs one interval per table and source, not a tombstone per sample.
+    parts.append("CREATE TABLE IF NOT EXISTS ship_retired ("
+                 "node TEXT, generation TEXT, table_name TEXT, lo INTEGER, hi INTEGER NOT NULL, "
+                 "PRIMARY KEY(node, generation, table_name, lo)) WITHOUT ROWID;")
+    parts.append("CREATE TABLE IF NOT EXISTS hub_prune ("
+                 "table_name TEXT PRIMARY KEY, cursor_ts REAL, cursor_id INTEGER, "
+                 "ran REAL NOT NULL, removed INTEGER NOT NULL);")
     return "\n".join(parts)
+
+
+def _replace_table(conn, table, definition):
+    """Rebuild a v2 table inside the caller's transaction, retaining IDs, extra columns,
+    nullable fields from additive upgrades, user indexes and triggers. Never copy by position
+    into a different schema or fire the old triggers a second time."""
+    objects = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL",
+        (table,)).fetchall()
+    cols = ",".join('"' + r[1].replace('"', '""') + '"' for r in conn.execute(f"PRAGMA table_info({table})"))
+    conn.execute(f"CREATE TABLE _upgrade_{table} {definition}")
+    conn.execute(f"INSERT INTO _upgrade_{table} ({cols}) SELECT {cols} FROM {table}")
+    conn.execute(f"DROP TABLE {table}")
+    conn.execute(f"ALTER TABLE _upgrade_{table} RENAME TO {table}")
+    for (sql,) in objects:
+        conn.execute(sql)
+
+
+def _upgrade_delivery(conn, *, hub):
+    """Upgrade in place, without changing user_version (which would retire a v2 DB).
+
+    An upgraded sender and its old hub rows share the legacy namespace. A genuinely new
+    database gets its own generation, even on a previously used hostname. Keep this identity
+    independent of hub selection, retries, restarts and retention.
+    """
+    with conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        tables = dict(conn.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
+        if not hub:
+            if "ingest_log" in tables:
+                raise sqlite3.DatabaseError("refusing to initialize a hub database as a node")
+            conn.execute("CREATE TABLE IF NOT EXISTS ship_origin (id INTEGER PRIMARY KEY CHECK(id=1), "
+                         "generation TEXT NOT NULL)")
+            if not conn.execute("SELECT 1 FROM ship_origin WHERE id=1").fetchone():
+                generation = "legacy" if any(t in tables for t in STD_TABLES) else uuid.uuid4().hex
+                conn.execute("INSERT INTO ship_origin VALUES (1,?)", (generation,))
+        for t in STD_TABLES:
+            if t not in tables:
+                continue
+            definition = tables[t][tables[t].index("("):]
+            if hub:
+                if "generation" in {r[1] for r in conn.execute(f"PRAGMA table_info({t})")}:
+                    continue
+                # SQLite cannot alter an inline UNIQUE constraint in place.
+                new, n = re.subn(r"UNIQUE\s*\(\s*node\s*,\s*src_id\s*\)",
+                                 "generation TEXT NOT NULL DEFAULT 'legacy', UNIQUE(node,generation,src_id)",
+                                 definition, flags=re.IGNORECASE)
+            else:
+                if "AUTOINCREMENT" in definition.upper():
+                    continue
+                new, n = re.subn(r"\bINTEGER\s+PRIMARY\s+KEY\b", "INTEGER PRIMARY KEY AUTOINCREMENT",
+                                 definition, count=1, flags=re.IGNORECASE)
+            if n != 1:
+                raise sqlite3.DatabaseError(f"unrecognised delivery schema for {t}; upgrade rolled back")
+            _replace_table(conn, t, new)
+            if not hub and "ship_state" in tables:
+                # A partially or completely pruned table may end below an existing cursor.
+                watermark = conn.execute("SELECT MAX(last_id) FROM ship_state WHERE table_name=?", (t,)).fetchone()[0]
+                if watermark:
+                    changed = conn.execute("UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name=?", (watermark, t))
+                    if not changed.rowcount:
+                        conn.execute("INSERT INTO sqlite_sequence(name,seq) VALUES (?,?)", (t, watermark))
+
+
+def generation(conn) -> str:
+    """The standalone shipper may encounter an agent that hasn't upgraded its DB yet."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ship_origin'").fetchone():
+        return "legacy"
+    return conn.execute("SELECT generation FROM ship_origin WHERE id=1").fetchone()[0]
 
 
 def _safe_add_column(conn: sqlite3.Connection, table: str, col_ddl: str) -> bool:
@@ -163,13 +252,17 @@ def ensure_body_columns(conn: sqlite3.Connection, tables=STD_TABLES) -> None:
 
 
 def init_node(conn: sqlite3.Connection) -> None:
+    _upgrade_delivery(conn, hub=False)
     conn.executescript(_node_ddl())
     conn.commit()
     ensure_node_column(conn)
     ensure_body_columns(conn)
+    from . import current
+    current.install(conn)
 
 
 def init_hub(conn: sqlite3.Connection) -> None:
+    _upgrade_delivery(conn, hub=True)
     conn.executescript(_hub_ddl())
     # Per-POST ingest accounting (hub-only): actual compressed bytes received on the wire per
     # node, so the dashboard can show real ship volume (not a from-the-DB estimate). wire_bytes
@@ -185,6 +278,13 @@ def init_hub(conn: sqlite3.Connection) -> None:
         "CREATE TABLE IF NOT EXISTS alert_state ("
         "key TEXT PRIMARY KEY, node TEXT, kind TEXT, label TEXT, severity INTEGER, "
         "detail TEXT, first_ts REAL, notified_ts REAL);")
+    # Enrollment is local to this hub. Neither the grants nor the credentials are shipped.
+    conn.executescript(
+        "CREATE TABLE IF NOT EXISTS node_invites ("
+        "digest BLOB PRIMARY KEY, expires REAL NOT NULL, remaining INTEGER NOT NULL, site TEXT NOT NULL);"
+        "CREATE TABLE IF NOT EXISTS node_credentials ("
+        "node TEXT PRIMARY KEY COLLATE NOCASE, digest BLOB NOT NULL UNIQUE, site TEXT NOT NULL, "
+        "created REAL NOT NULL, revoked REAL);")
     conn.commit()
     ensure_body_columns(conn)
     # Give the planner stats so it picks the loose-index scan over a full (node,ts) scan for the
@@ -197,6 +297,13 @@ def init_hub(conn: sqlite3.Connection) -> None:
         # optimize is advisory; never let a stats hiccup stop the hub from starting.
         import sys
         print(f"[schema] PRAGMA optimize skipped: {e!r}", file=sys.stderr)
+    from . import current
+    current.install(conn)
+    # The hub has one writer with bounded POSTs and retention batches. Keep
+    # temporary statement journals in memory after large upgrade/index builds
+    # have finished. The read connection and the node keep SQLite's default.
+    if not conn.execute("SELECT 1 FROM sqlite_temp_master LIMIT 1").fetchone():
+        conn.execute("PRAGMA temp_store=MEMORY")
 
 
 _SQL_CACHE: dict[str, tuple[str, list[str]]] = {}

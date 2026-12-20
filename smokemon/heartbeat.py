@@ -1,4 +1,4 @@
-"""Agent liveness and slow-trend summary. The only row a healthy node writes.
+"""Agent liveness, monitoring coverage and low-frequency summaries.
 
 This is agent core, not a probe: it does not observe the host the way ping or temperature do,
 it reports on the agent itself and on the few quantities that need a continuous series no
@@ -15,19 +15,50 @@ wear (death clocks measured in weeks, useless from incident windows alone) and t
 database size, because "smokemon fills the disk it was watching" is the failure mode this whole
 design is most likely to introduce and must therefore be self-observable.
 
-Row rate is the entire steady-state write budget of a healthy node. At the 300 s default that
-is 288 rows/day against the ~345,000 the old continuous ping path wrote.
+At 300 seconds, a quiet node sends about 288 heartbeat rows per day. Local
+baseline checkpoints and delivery cursors are accounted for separately.
 """
 
 from __future__ import annotations
 
 import os
+import statistics
 import time
 
 from . import __version__, config, core, incidents, schema, signals
 
 _started_wall = time.time()
 _started_mono = time.monotonic()
+_last_beat = 0.0
+_last_drops = 0
+
+
+def _ping_summary(since: float) -> dict:
+    """Keep first-hop samples separate and never mix two routes in one summary."""
+    from .probes import ping
+
+    iface, gateway = ping.last_path()
+    since = max(since, ping.path_since())
+    groups = {"ping_loss_pct": [], "ping_rtt_ms": [], "ping_late_pct": [],
+              "ping_gateway_loss_pct": [], "ping_gateway_late_pct": []}
+    fields = {"ping.loss": "ping_loss_pct", "ping.late": "ping_late_pct", "ping.rtt_med": "ping_rtt_ms"}
+    for name, entity in signals.keys():  # noqa: SIM118 - signals is a module
+        if name not in fields:
+            continue
+        key = fields[name]
+        if entity == gateway:
+            if name == "ping.rtt_med":
+                continue
+            key = key.replace("ping_", "ping_gateway_")
+        ring = signals.ring(name, entity)
+        if ring:
+            groups[key].extend(v for _, v in ring.since(since, config.SIGNAL_RING))
+    summary = {"ping_iface": iface, "ping_gateway": gateway,
+               "ping_timeout_ms": config.PING_TIMEOUT_MS, "ping_late_ms": config.PING_LATE_MS}
+    for key, values in groups.items():
+        aggregate = statistics.median if key == "ping_rtt_ms" else statistics.fmean
+        summary[key] = round(aggregate(values), 2) if values else None
+    return summary
 
 
 def _sizes(path: str) -> tuple[float | None, float | None]:
@@ -66,7 +97,12 @@ def _disk(path: str) -> tuple[float | None, float | None, float | None]:
 
 
 def collect(conn) -> None:
+    global _last_beat, _last_drops
     now = time.time()
+    mono = time.monotonic()
+    drops = signals.drops()
+    errors = signals.probe_errors()
+    ping_summary = _ping_summary(max(_last_beat, mono - config.HEARTBEAT_INTERVAL))
     from .probes import host as hostprobe  # local: keeps import order free of probe side effects
 
     db_mb, wal_mb = _sizes(config.DB_PATH)
@@ -97,10 +133,15 @@ def collect(conn) -> None:
         # identical to a healthy one. These two make that distinguishable, and prove the
         # memory bound in production rather than only in a test.
         "signals": n_signals, "signal_kb": round(sig_bytes / 1024.0, 1),
-        "signal_drops": signals.drops(),
+        "signal_drops": drops,
+        "signal_drops_interval": drops - _last_drops if drops >= _last_drops else drops,
+        "probe_faults": ",".join(sorted(errors)) or None,
+        "site": config.SITE or None,
+        **ping_summary,
         "ver": __version__,
     }])
     conn.commit()
+    _last_beat, _last_drops = mono, drops
 
     if signals.should_warn_drops(now):
         core.log(f"signals: registry full at {config.SIGNAL_MAX}; "

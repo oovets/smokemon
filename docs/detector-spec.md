@@ -36,12 +36,18 @@ object — rather than a deque of tuples, which would cost roughly 120 bytes per
 pair. That is the difference between ~83 KB and ~250 KB of RSS, and RSS is a number smokemon
 publishes about itself. The observer must not move the thing it measures.
 
-The bound is enforced **in `signals.feed()`**, not trusted upstream: once `SIGNAL_MAX` distinct
-signals exist, feeding a new one is dropped. A node churning container names or interface
-aliases therefore cannot grow the registry. Dropping is a real loss of coverage, so
-`signals.drops()` is carried in the heartbeat and `should_warn_drops()` logs at most hourly —
-a node in that state drops every cycle, and an unthrottled warning would itself become the
-flood.
+This bound covers the rings. Baselines, detector state, pending transitions and
+Python runtime memory are separate. Each target can consume up to four slots
+for loss, total loss, late replies and median RTT. The gateway is evaluated first. Ping, link,
+Wi-Fi and non-root disk signals together can consume at most
+`SIGNAL_MAX − min(7 + number_of_app_checks, SIGNAL_MAX // 2)` slots. This leaves
+room for five host readings, two root filesystem readings and configured checks
+at the default capacity. Raise `SMOKEMON_SIGNAL_MAX` when adding more targets.
+
+A rejected feed increments `signal_drops`. Heartbeats include that cumulative
+count, drops since the previous heartbeat and the names of unavailable probes.
+Run `smoke doctor` to check coverage. A successful heartbeat proves the agent
+reported. It cannot prove that every configured signal was measured.
 
 `SIGNAL_RING` (64) is roughly 10× `INCIDENT_PRE_SAMPLES` (6), so the same ring serves both the
 pre-incident evidence window and debounce evaluation without a second buffer.
@@ -76,68 +82,50 @@ not obvious from the outside.
 
 ## The state machine
 
-Five states. `OK`, `ARMED`, `OPEN`, `CLOSING`, `COOLDOWN`.
+The detector uses monotonic elapsed time for holds, cooldown, stale detection
+and incident age. It stores wall time for operator displays and restart recovery.
+A hold of zero seconds accepts the first qualifying sample.
 
-```
-                 breach                for_s elapsed
-        OK  ──────────────▶  ARMED  ──────────────────▶  OPEN
-        ▲                      │                        │  ▲
-        │       !breach        │                !breach  │  │ breach
-        └──────────────────────┘                        ▼  │
-                                                    CLOSING─┘
-        ▲                                               │
-        │  cooldown_s elapsed                           │ clearing, held clear_for_s
-        │                                               ▼
-        └───────────────────  COOLDOWN  ◀───────────────┘
-                                  │
-                                  └── breach ──▶ OPEN  (no ARMED phase)
-```
-
-### Transition table
-
-| from | condition | to | action written |
+| From | Observation | Next state | Stored transition |
 |---|---|---|---|
-| `OK` | breaching | `ARMED` | — (nothing is written) |
-| `OK` | not breaching | `OK` | — (**the one place the baseline learns**) |
-| `ARMED` | not breaching | `OK` | — (**nothing is written; this is the flap filter**) |
-| `ARMED` | breaching, `mono − since ≥ for_s` | `OPEN` | `open` |
-| `ARMED` | breaching, hold not elapsed | `ARMED` | — |
-| `OPEN` | breaching | `OPEN` | `sample` (phase `during`) |
-| `OPEN` | not breaching | `CLOSING` | `sample` (phase `during`) |
-| `CLOSING` | breaching | `OPEN` | `sample` (phase `during`) — **flap absorber: a bouncing signal is ONE incident** |
-| `CLOSING` | clearing, `mono − since ≥ clear_for_s` | `COOLDOWN` | `close` |
-| `CLOSING` | not clearing (inside the hysteresis band) | `CLOSING` | — (hold timer **reset**) |
-| `CLOSING` | clearing, hold not elapsed | `CLOSING` | — |
-| `COOLDOWN` | breaching | `OPEN` | `open` (see reopen policy) |
-| `COOLDOWN` | `mono − since ≥ cooldown_s` | `OK` | — |
+| `OK` | within limits | `OK` | none, update the baseline in memory |
+| `OK` | breach | `ARMED` | none |
+| `ARMED` | breach held for `for_s` | `OPEN` | `open` or `reopen` |
+| `ARMED` | breach ends or measurement is missing | `OK` | none |
+| `OPEN` | still bad or inside hysteresis band | `OPEN` | optional peak `update` |
+| `OPEN` | clear on all axes | `CLOSING` | none |
+| `CLOSING` | clear for `clear_for_s` | `COOLDOWN` | `close` |
+| `CLOSING` | no longer clear or measurement is missing | `OPEN` | optional peak `update` |
+| `COOLDOWN` | breach before cooldown ends | `OPEN` | `open` or `reopen` |
+| `COOLDOWN` | cooldown elapsed | `OK` | evaluate current observation normally |
+| `OPEN` or `CLOSING` | silent for `SIGNAL_STALE_S` | `STALE` | `stale` |
+| `STALE` | breach confirmed by a fresh observation | `OPEN` | `reopen` under the same uid |
+| `STALE` | fresh, clear for `clear_for_s` | `COOLDOWN` | `close` under the same uid |
+| `OPEN` or `CLOSING` | absolute rule at the age limit | unchanged | `persistent` |
+| `OPEN` or `CLOSING` | relative rule at the age limit | `OK` | `expired`, forget baseline |
 
-Plus two age-based transitions from `sweep()`, which only considers `OPEN` and `CLOSING`:
+The periodic sweep checks silence first. A stale incident stays uncertain until
+fresh evidence arrives. An observation in the hysteresis band leaves it uncertain.
+Missing and non-finite samples break both confirmation and recovery holds.
 
-| from | condition | to | action |
-|---|---|---|---|
-| `OPEN`/`CLOSING` | `now_mono − last_mono ≥ SIGNAL_STALE_S` | `COOLDOWN` | `stale` |
-| `OPEN`/`CLOSING` | `now_wall − opened_wall ≥ INCIDENT_MAX_OPEN_S`, rule is absolute | `COOLDOWN` | `persist` |
-| `OPEN`/`CLOSING` | `now_wall − opened_wall ≥ INCIDENT_MAX_OPEN_S`, rule is relative | `COOLDOWN` | `expire` + `baseline.thaw()` |
+`open`, `reopen`, `persistent` and `update` carry the rule severity.
+`close`, `stale` and `expired` carry `info` about the transition. Only
+`close` confirms recovery. The reader retains the opening severity and thresholds.
 
-The `stale` path exists because without it a probe that dies leaves its incident open forever,
-and the hub cannot tell that from a genuine ongoing fault.
+### Ping deadlines and missing results
 
-### Actions → stored transitions
+The Linux agent sends 20 requests per target, spaced 50 ms apart. Each request
+gets 500 ms to receive a reply. The share of requests answered after 50 ms and
+within that deadline is `ping.late`. The share unanswered by that deadline is
+`ping.loss`. Both use sent packets as denominator, so a reply counts at most
+once. For example, 13 fast replies and 7 late replies out of 20 yield 35%
+late and 0% lost. The OpenWrt sender uses a 1 s deadline with BusyBox ping.
 
-`detect` emits `Action`s; `incidents.py` maps them onto rows in the `incidents` table:
-
-| action `op` | stored `transition` |
-|---|---|
-| `open` | `open`, or `reopen` inside the reopen window |
-| `close` | `close` |
-| `stale` | `stale` |
-| `expire` | `expired` |
-| `persist` | `persistent` |
-| `sample` | (no transition row; writes `incident_samples` if the decimation ladder keeps it) |
-
-`open`, `reopen` and `persist` carry the rule's severity. Every other transition carries
-`info`: it reports the *end*, not the fault. `query.load_incidents` is written to preserve the
-opening severity for exactly this reason — otherwise every closed incident would read as info.
+An explicit line of dashes from `fping` means measured 100% loss. A missing
+result, failed executable or unreadable result is a gap. The agent records
+`ping-unmeasured` once and `ping-unmeasured-recovered` after every target
+has a valid result again. It continues evaluating any targets with usable
+results. DNS or permissions problems thus show up as incomplete coverage.
 
 ### Trip and clear tests
 
@@ -153,11 +141,10 @@ proves the flag is needed — RSSI is dBm, so −50 is good and −90 is bad, an
 `direction="-"` it would inherit the fallback's `+` and open an incident every time reception
 *improved*.
 
-"Worst" is likewise per rule (`peak_mode`): `max` for latency, `min` for RSSI, `max_abs_z` for
-a signal whose extremity is best measured in σ. The stored row carries the mode so a reader
-never has to guess. The running extremum is tracked over **every** sample seen, including ones
-decimation discarded — the worst moment of an incident is frequently in a sample that was not
-kept — and is re-persisted on every sample so it survives a restart.
+The detector tracks the worst observed value from the first breach, including
+samples discarded by the evidence ladder. A rule chooses `max`, `min` or
+`max_abs_z`. The peak and its mode travel with the incident. See the write
+budget below for when new peaks reach disk and the hub.
 
 ---
 
@@ -174,6 +161,7 @@ python3 -c 'from smokemon import detect; [print(r) for r in detect.RULES.values(
 | signal              | kind         | abs | dir | trip | clear | trip_z | clear_z | for_s | clear_for_s | cooldown_s | sev   | peak | abs_floor | rel_floor | min_n | dyn |
 |---------------------|--------------|-----|-----|------|-------|--------|---------|-------|-------------|------------|-------|------|-----------|-----------|-------|-----|
 | ping.loss           | ratio        | yes | +   | 10   | 1     | -      | -       | 20    | 60          | 300        | error | max  | 0         | 0         | 30    | -   |
+| ping.late           | ratio        | yes | +   | 10   | 1     | -      | -       | 20    | 60          | 300        | warn  | max  | 0         | 0         | 30    | -   |
 | ping.loss_run       | ratio        | yes | +   | 99.5 | 50    | -      | -       | 20    | 60          | 300        | crit  | max  | 0         | 0         | 30    | -   |
 | ping.rtt_med        | latency      | no  | +   | -    | -     | 4      | 2       | 20    | 90          | 300        | warn  | max  | 2         | 0.05      | 30    | rtt |
 | host.temp           | gauge        | yes | +   | 75   | 70    | -      | -       | 60    | 180         | 600        | warn  | max  | 0         | 0         | 30    | -   |
@@ -202,6 +190,37 @@ Notes on specific rules:
   path (baseline thawed) rather than `persistent` if it outlives `INCIDENT_MAX_OPEN_S`.
   Harmless in practice — thawing the baseline does not move a fixed `trip` — but it means a
   24-hour-long weak-signal condition is reported as expired rather than persistent.
+
+### Application checks
+
+Set `SMOKEMON_APP_CHECKS_FILE` to a local JSON file containing 1–16 checks with
+distinct names. With no file configured the collector starts no check workers.
+Each check registers an absolute rule named `app.<name>` before open incidents
+are restored. The entity identifies the check type. The destination URL or file
+path stays on the node. Choose a new name when changing what a check means.
+
+```json
+[
+  {"name": "worker", "type": "service", "unit": "worker.service"},
+  {"name": "export", "type": "age", "path": "/var/lib/app/export.json", "trip": 300, "clear": 120},
+  {"name": "queue", "type": "value", "path": "/run/app/depth", "trip": 50, "clear": 10, "max_age_s": 90}
+]
+```
+
+| Type | Input | Threshold |
+|---|---|---|
+| `age` | `path` to an existing regular file | age in seconds above `trip` |
+| `value` | `path` to a regular file containing one finite number | above `trip` or below it with `direction` set to `-` |
+| `http` | `url` | a response outside 2xx or a connection failure |
+| `process` | Linux process name in `comm` | no matching process |
+| `service` | single systemd service in `unit` | inactive |
+
+For numeric checks `clear` defaults to `trip`. For binary checks a failure is
+1, healthy is 0 and the trip threshold is 0.5. Checks default to
+`for_s=30`, `clear_for_s=60`, severity `error` and cooldown 300 seconds.
+`SMOKEMON_APP_INTERVAL` defaults to 30 seconds with a minimum of 5 seconds.
+An unreadable input, stale numeric file or late result produces a coverage
+event and breaks any pending hold. Use `smoke doctor` to validate configuration.
 
 ### Overrides
 
@@ -268,7 +287,7 @@ A baseline that learns during an incident teaches the node that the fault is nor
 independent mechanisms prevent that:
 
 1. **Update only in `OK`.** `detect.evaluate` calls `baseline.update()` in exactly one branch:
-   `OK` and not breaching. `ARMED`, `OPEN`, `CLOSING` and `COOLDOWN` all freeze it. `COOLDOWN`
+   `OK` and not breaching. `ARMED`, `OPEN`, `CLOSING`, `STALE` and `COOLDOWN` all freeze it. `COOLDOWN`
    freezing matters as much as `OPEN` — the recovery tail is not representative either.
    (`baseline.py` itself refuses nothing; the freeze policy lives in one place, in `detect`.)
 2. **Outlier gating (winsorising).** A sample beyond `BASELINE_GATE_Z` (4.0) still updates, but
@@ -281,8 +300,9 @@ independent mechanisms prevent that:
 
 ### Flush interval and the restart-gap trade-off
 
-Baselines are flushed to `signal_baseline` at most every `BASELINE_FLUSH_S` (900 s), never per
-sample. Per-sample would be roughly 8 600 extra commits a day on a node whose entire purpose is
+The collector schedules dirty baselines for a flush to `signal_baseline` every
+`BASELINE_FLUSH_S` (900 s). Opening a dynamic or z-score incident also saves its
+baseline in the same transaction so a restart can apply the recovery threshold. Per-sample would be roughly 8 600 extra commits a day on a node whose entire purpose is
 to stop writing constantly, and would spend the whole SD-write budget on bookkeeping.
 
 The accepted cost: **a crash loses up to one flush interval of learning.** `n` can go backwards
@@ -318,7 +338,7 @@ evening outage into one semantically enormous incident. Minting a new `uid` on e
 would turn a flapping link into a dozen incidents. The window separates the two cases:
 
 ```
-same uid (reopen)   ⟺   same (signal, entity, rule)  AND  (now − closed_wall) ≤ 900 s
+same uid (reopen)   ⟺   same (node, signal, entity)  AND  0 ≤ (now − closed_wall) ≤ 900 s
 ```
 
 `uid` is also the alert key (`hubapi.open_incident_alerts`) — it is stable for the life of one
@@ -327,25 +347,16 @@ re-notify cooldown needs.
 
 ---
 
-## Expiry: absolute vs relative rules
+## Age limits and recovery
 
-An incident open longer than `INCIDENT_MAX_OPEN_S` (86 400 s) is force-closed. What happens next
-depends on `Rule.absolute`:
+Every `INCIDENT_MAX_OPEN_S` (86 400 s by default), an absolute rule records
+a `persistent` transition. Its uid, severity, frozen baseline and any recovery
+hold survive. A disk at 96% remains a fault after a day. If it clears on the
+next cycle the normal recovery hold still applies.
 
-**Relative rule** → `expired` transition, and `baseline.thaw()`. The condition has become the
-new regime; relearn it.
-
-**Absolute rule** → `persistent` transition, and the baseline stays **frozen**.
-
-The distinction is invariant 9, and it is the single most important safety property in this
-module. An absolute rule is a safety threshold, not an observation about what is typical. A disk
-at 96% is still bad after 24 hours; a CPU at 90 °C is still bad after 24 hours. Thawing the
-baseline there would train the node into accepting a permanent fault as normal, and letting
-expiry emit a `close` would make it a **silent auto-acknowledge**: the incident would vanish
-from the hub's open list while the fault continued.
-
-So the run is closed (it must not sit open forever, or `stale` and genuine faults become
-indistinguishable) but the record keeps saying `persistent`, and the rule keeps tripping.
+A relative rule records `expired`, clears the baseline from memory and removes
+the previous estimate from disk in the same transaction. Learning resumes with
+the next eligible sample. Expiry gives no evidence that the old fault recovered.
 
 ---
 
@@ -357,7 +368,8 @@ Evidence per incident, by phase:
 |---|---|---|
 | `pre` | `ring.before(onset_mono, …)` — samples strictly older than the moment the breach **started** | ≤ `INCIDENT_PRE_SAMPLES` = 6 |
 | `during` | the onset head at native cadence, then an exponential ladder | ≤ `INCIDENT_DURING_MAX` = 24 |
-| `post` | `ring.tail(…)` at close | ≤ `INCIDENT_POST_SAMPLES` = 3 |
+| `post` | `ring.tail(…)` at first close | ≤ `INCIDENT_POST_SAMPLES` = 3 |
+| `context` | same-cycle gateway, peer and late-reply comparisons at first ping opening | ≤ 4 |
 
 The `pre` cutoff is the moment the breach *started*, not the moment it was confirmed. The
 samples in between are already anomalous, and labelling them baseline would put the anomaly
@@ -374,55 +386,57 @@ head:   6 samples at native cadence
 then:  +60s  +120s  +240s  +480s  +960s  +1920s  +3600s  +3600s  …  (capped)
 ```
 
-Cumulative coverage from onset, at the defaults:
+The default limit is **6 + 24 + 3 = 33 samples of the affected signal**.
+A ping incident can also hold up to four same-cycle comparisons, for a total of
+37 evidence rows. Gateway comparisons use `ping.gateway_loss` and
+`ping.gateway_late`. Other readings use `ping.loss` or `ping.late`.
+Values are percentages and each entity is the
+configured target. No extra probes run to create these comparisons.
 
-```
-sample  6 →     60 s        sample 12 →   7 380 s  (2h03m)
-sample  8 →    420 s        sample 18 →  28 980 s  (8h03m)
-sample 10 →  1 860 s        sample 23 →  46 980 s (13h03m)  ← ladder exhausted
-```
+Each uid has one shared evidence budget across reopens. The first opening
+captures prehistory and context. Each new onset consumes remaining `during`
+capacity. The first confirmed close captures the recovery tail. Later closes
+still carry the recovery value on their transition. At or above
+`INCIDENT_MAX_OPEN` simultaneous open incidents, new incidents record only
+transitions throughout the occurrence.
 
-**Worst case per incident: 6 + 24 + 3 = 33 sample rows**, regardless of duration. A three-day
-outage costs about the same as a three-minute one. Beyond sample 24 no more `during` samples are
-kept, so an incident longer than ~13 hours has no evidence covering its final stretch — the
-`worst_value` column is what carries that period, which is why it is tracked over every sample
-and re-persisted on every one, kept or not.
+### Peak updates and write retries
 
-Plus transition rows: 2 in the simple case (`open` + a terminal), more with reopens.
+A constant fault stops causing per-sample writes once the ladder is exhausted.
+The first new extreme after opening is published immediately as an `update`.
+Later changes travel with retained samples, or at most once per 900 seconds
+between ladder steps. A close, stale marker or persistent transition also
+carries the running peak. A crash can lose a peak that was still in memory.
 
-**Storm budget.** Beyond `INCIDENT_MAX_OPEN` (16) concurrent incidents, a new incident records
-its transitions only and captures no samples. Degrade detail, never detection — a node in a
-storm is exactly when we must not stop noticing things.
+An incident transition, its evidence, local state and corresponding event
+commit together. If SQLite rejects the transaction, the detector defers one
+transition per affected signal with its original timestamp and evidence.
+The next evaluation or sweep retries it before another transition can pass.
+Ordinary samples may be lost during contention. A process restart also loses
+an uncommitted retry. The heartbeat reports an incident storage fault when able.
 
 ---
 
 ## Restart semantics
 
-`incidents.load_open()` reads `incident_state` for rows in `('open','closing','cooldown')` and
-calls `detect.restore()` for each. Per state:
+The agent restores the latest committed state from `incident_state`.
 
-| persisted state | restored as | notes |
-|---|---|---|
-| `OK` | not persisted | nothing to restore |
-| `ARMED` | **never persisted, never restored** | an unconfirmed anomaly does not survive a restart; its debounce starts over. The intended cost of refusing to write candidates to disk (invariant 2). |
-| `OPEN` | `OPEN` | the incident **resumes** — the hub sees one incident spanning the restart, not two |
-| `CLOSING` | `OPEN`, hold timer reset | fail toward a longer incident, never toward a close we did not actually observe |
-| `COOLDOWN` | `COOLDOWN` | timer re-seeded from wall clock |
+| Prior state | Behavior after restart |
+|---|---|
+| `OK` or `ARMED` | start fresh, a candidate needs a new confirmation hold |
+| `OPEN` or `CLOSING` | resume as open under the same uid and restart the recovery hold |
+| `STALE` | remain uncertain until a new observation, with the original uid |
+| `COOLDOWN` | restore remaining time, or return to `OK` if the deadline passed |
 
-Monotonic timers have no meaning across processes, so each is re-seeded:
-`since_mono = now_mono − (now_wall − changed_wall)`. If that comes out negative — the clock
-stepped backwards while we were down — the timer is treated as freshly started. Fail toward a
-longer debounce, never toward a spurious incident.
-
-Resuming rather than reopening is why `incident_state` is a table and not an in-memory set. A
-still-broken condition must continue its incident; `events.py`'s in-memory `_active` set cannot
-do that, which is precisely why `detect.py` is a separate path rather than an extension of it.
+The detector seeds its monotonic timers with the nonnegative wall time elapsed
+since the last committed change. The cooldown deadline is checked before any
+new breach, including the first observation after a long shutdown.
 
 ---
 
 ## Environment variables
 
-Every `SMOKEMON_*` var the detector path reads, with its default. Authority is `config.py`.
+Defaults are defined in `smokemon/config.py`.
 
 ### Signal registry
 
@@ -430,7 +444,7 @@ Every `SMOKEMON_*` var the detector path reads, with its default. Authority is `
 |---|---|---|
 | `SMOKEMON_SIGNAL_MAX` | `48` | max distinct `(signal, entity)` pairs held in memory |
 | `SMOKEMON_SIGNAL_RING` | `64` | samples retained per signal |
-| `SMOKEMON_SIGNAL_STALE_S` | `600` | a signal silent this long with an incident open closes it as `stale` |
+| `SMOKEMON_SIGNAL_STALE_S` | `600` | mark an open signal as `stale` after this much silence |
 
 ### Baseline
 
@@ -460,7 +474,7 @@ Every `SMOKEMON_*` var the detector path reads, with its default. Authority is `
 | `SMOKEMON_INCIDENT_DURING_GROWTH` | `2.0` | ladder step multiplier |
 | `SMOKEMON_INCIDENT_DURING_STEP_MAX` | `3600` | ladder step ceiling, seconds |
 | `SMOKEMON_INCIDENT_MAX_OPEN` | `16` | beyond this many concurrent incidents, new ones record transitions only |
-| `SMOKEMON_INCIDENT_MAX_OPEN_S` | `86400` | force-close an incident open this long (`expired` or `persistent`) |
+| `SMOKEMON_INCIDENT_MAX_OPEN_S` | `86400` | interval for a persistence checkpoint or relative-rule expiry |
 | `SMOKEMON_INCIDENT_REOPEN_WINDOW_S` | `900` | re-trip within this of the close continues the same `uid` |
 
 ### Operation
@@ -468,43 +482,36 @@ Every `SMOKEMON_*` var the detector path reads, with its default. Authority is `
 | var | default | meaning |
 |---|---|---|
 | `SMOKEMON_DETECT_DRYRUN` | `0` | run the full detector but log what it *would* have written instead of writing it |
-| `SMOKEMON_HEARTBEAT_INTERVAL` | `300` | the only row a healthy node writes; also what the hub derives liveness from |
+| `SMOKEMON_HEARTBEAT_INTERVAL` | `300` | agent status, coverage and slow trends used to judge liveness |
 | `SMOKEMON_NODE` | hostname | the node half of `incident_key` = `NODE/signal/entity` |
 
-`SMOKEMON_DETECT_DRYRUN=1` is the bring-up aid: run a node for a day in that mode to see the
-real incident rate before committing to thresholds, and to test a threshold change before
-releasing it to the fleet. Nothing reaches disk, so it is safe to leave on.
+Dry run suppresses incident persistence. Heartbeats, probe events and periodic
+baseline writes can still reach disk. Use a separate database and no hub URL
+when testing rules in isolation.
 
 ---
 
 ## Write budget
 
-Measured, not estimated — `scripts/bench_write_budget.py` feeds a simulated day through the
-real detector and the real persistence path and reports what reached disk.
+The benchmark simulates one loss signal every 10 seconds, three host signals
+every 30 seconds, heartbeats every 300 seconds and baseline flushes every 900
+seconds. It runs the detector and SQLite locally without live probes, shipping
+or pruning. Compare a healthy day, two short incidents and a day of continuous
+packet loss with the following commands.
 
-A day of steady state (10 s ping, 30 s host, 300 s heartbeat, two three-minute incidents):
+```sh
+python3 scripts/bench_write_budget.py --incidents-per-day 0
+python3 scripts/bench_write_budget.py
+python3 scripts/bench_write_budget.py --continuous-loss
+```
 
-| | measured |
-|---|---|
-| commits | 326 / day |
-| appended to db + WAL | 2.9 MB / day |
-| final database size | 0.13 MB |
-| rows | 288 heartbeats, 4 incident transitions, 32 incident samples, 4 events |
+| Simulated day | SQLite commits | Heartbeats | Incident samples |
+|---|---:|---:|---:|
+| Healthy | 384 | 288 | 0 |
+| Two three-minute incidents | 398 | 288 | 34 |
+| Continuous 100% loss | 406 | 288 | 24 |
 
-`device_facts` and `log_excerpts` stay empty in steady state by design: the first is
-delta-coded and writes only when a fact changes, the second only on an incident with evidence
-capture enabled.
-
-Two numbers are reported because they answer different questions. **Appended bytes** is the
-summed growth of the database and its WAL — portable, and a good proxy in WAL mode because the
-WAL is append-only. **Physical writes** comes from `/proc/self/io` `write_bytes`, the kernel's
-count of bytes handed to the storage layer, which is what actually wears an SD card. The gap
-between them is write amplification: SQLite commits whole pages and appends a commit frame per
-transaction, so a ~180-byte heartbeat row does not cost 180 bytes.
-
-Physical writes require Linux. Run the benchmark on the node to get the figure that matters for
-card wear; a developer machine reports the portable number only.
-
-The commit count is the number to watch. Bytes follow from it, because at this row size the
-per-commit overhead dominates the payload — which is also why `BASELINE_FLUSH_S` exists at all:
-persisting the baseline per sample would add ~8600 commits a day to a budget of 326.
+These example results use Python 3.12 with the default configuration.
+The benchmark counts SQLite `COMMIT` statements. Summed growth of the DB and
+WAL can undercount writes when space is reused. Linux also provides a process
+write counter in `/proc/self/io`. Neither measure directly reports SD card wear.

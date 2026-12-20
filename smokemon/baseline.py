@@ -105,7 +105,28 @@ def ensure_table(conn) -> None:
     """Node-local, deliberately NOT in schema._BODY: membership there is the ship switch, and
     a learned baseline is local working state the hub has no use for. Same reasoning as
     logexcerpt's log_cursors."""
-    conn.executescript(_DDL)
+    conn.execute(_DDL)
+
+
+def forget_stored(conn, signal: str, entity: str) -> None:
+    """Make expiry survive a restart, in the same transaction as the expiry row."""
+    ensure_table(conn)
+    conn.execute("DELETE FROM signal_baseline WHERE signal=? AND entity=?", (signal, entity))
+
+
+_UPSERT = (
+    "INSERT INTO signal_baseline (signal, entity, center, dev, n, updated) "
+    "VALUES (?,?,?,?,?,?) ON CONFLICT(signal, entity) DO UPDATE SET "
+    "center=excluded.center, dev=excluded.dev, n=excluded.n, updated=excluded.updated"
+)
+
+
+def checkpoint(conn, signal: str, entity: str) -> None:
+    """Keep the exact dynamic threshold basis over a mid-incident restart."""
+    b = get(signal, entity)
+    if b.dirty:
+        ensure_table(conn)
+        conn.execute(_UPSERT, (signal, entity, b.center, b.dev, b.n, b.updated))
 
 
 def load(conn) -> None:
@@ -182,13 +203,10 @@ def maybe_flush(conn, now: float, interval: float | None = None, force: bool = F
     if not dirty:
         return 0
     try:
-        conn.executemany(
-            "INSERT INTO signal_baseline (signal, entity, center, dev, n, updated) "
-            "VALUES (?,?,?,?,?,?) ON CONFLICT(signal, entity) DO UPDATE SET "
-            "center=excluded.center, dev=excluded.dev, n=excluded.n, updated=excluded.updated",
-            [(s, e, b.center, b.dev, b.n, b.updated) for s, e, b in dirty])
+        conn.executemany(_UPSERT, [(s, e, b.center, b.dev, b.n, b.updated) for s, e, b in dirty])
         conn.commit()
     except sqlite3.OperationalError as exc:
+        conn.rollback()
         core.log(f"baseline: flush deferred: {exc}")
         return 0
     for _s, _e, b in dirty:

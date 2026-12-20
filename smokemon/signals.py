@@ -23,6 +23,7 @@ publishes about itself -- the observer must not move the thing it measures.
 
 from __future__ import annotations
 
+import math
 import time
 from array import array
 
@@ -108,6 +109,41 @@ class Ring:
 _rings: dict[tuple[str, str], Ring] = {}
 _drops = 0            # feeds rejected because the registry is full
 _last_drop_warn: float | None = None   # None = never warned, so the first drop always speaks
+_probe_errors: dict[str, str] = {}
+_app_rules: set[str] = set()
+
+
+def report_probe(name: str, reason: str | None) -> None:
+    """Keep the current gap, not a growing history of failed measurements."""
+    if reason:
+        _probe_errors[name] = reason[:256]
+    else:
+        _probe_errors.pop(name, None)
+
+
+def probe_errors() -> dict[str, str]:
+    return _probe_errors.copy()
+
+
+def reserve_app(signal: str) -> None:
+    _app_rules.add(signal)
+
+
+def _optional(name: str, entity: str) -> bool:
+    return name.startswith(("ping.", "net.", "wifi.")) or (name.startswith("disk.") and entity != "/")
+
+
+def _full(name: str, entity: str) -> bool:
+    # Ping runs first at startup. Leave room for the five host indicators, root disk
+    # space + inodes and configured checks before allocating every slot to targets
+    # or transient network interfaces. Keep small custom registries usable too.
+    if len(_rings) >= config.SIGNAL_MAX:
+        return True
+    if not _optional(name, entity):
+        return False
+    reserve = min(7 + len(_app_rules), config.SIGNAL_MAX // 2)
+    optional = sum(_optional(s, e) for s, e in _rings)
+    return optional >= config.SIGNAL_MAX - reserve
 
 
 def key(name: str, entity: str = "") -> tuple[str, str]:
@@ -123,12 +159,12 @@ def feed(name: str, entity: str = "", value: float | None = None,
     also a drop -- a node churning container names or interface aliases must not be able to
     grow this dict without bound, so the cap is enforced here rather than trusted upstream."""
     global _drops
-    if value is None:
+    if value is None or not math.isfinite(value):
         return None
     k = key(name, entity)
     ring = _rings.get(k)
     if ring is None:
-        if len(_rings) >= config.SIGNAL_MAX:
+        if _full(name, entity):
             _drops += 1
             return None
         ring = _rings[k] = Ring(config.SIGNAL_RING)
@@ -176,5 +212,7 @@ def reset() -> None:
     """Drop all state. Tests only -- the registry is process-lifetime in production."""
     global _drops, _last_drop_warn
     _rings.clear()
+    _probe_errors.clear()
+    _app_rules.clear()
     _drops = 0
     _last_drop_warn = None

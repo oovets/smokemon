@@ -1,9 +1,9 @@
-"""ping._stats / _build_run: the write-side producer of the pre-aggregated percentiles
-that load_ping_smoke reads back. Covers the empty, single-sample, and multi-sample
-branches plus loss_pct math."""
+"""Ping sample classification, bounded fping invocation and output parsing."""
 
 import statistics
+import subprocess
 
+from smokemon import config, ping_path
 from smokemon.probes import ping
 
 
@@ -45,18 +45,17 @@ def test_build_run_all_lost():
     run, rtts = ping._build_run(1000.0, "gw", [None, None])
     assert run["sent"] == 2 and run["recv"] == 0
     assert run["loss_pct"] == 100.0
+    assert run["late_pct"] == 0.0
     assert rtts == []
     assert run["rtt_median"] is None
 
 
-def test_build_run_no_result_line_is_total_loss():
-    """fping emits no result line at all for a target it cannot resolve, so _build_run gets
-    an empty sample list. That used to yield loss_pct=0.0, which made a target that stopped
-    resolving render as permanently healthy -- the exact failure the tool exists to catch.
-    It must read as total loss."""
+def test_build_run_no_result_line_is_a_gap():
+    """No packets observed. Collection errors have their own coverage event."""
     run, rtts = ping._build_run(1000.0, "nosuchhost.invalid", [])
     assert run["sent"] == 0 and run["recv"] == 0
-    assert run["loss_pct"] == 100.0
+    assert run["loss_pct"] is None
+    assert run["late_pct"] is None
     assert rtts == []
     assert run["rtt_median"] is None
 
@@ -74,19 +73,11 @@ def test_parse_rtts_rejects_diagnostic_line():
     assert ping._parse_rtts("10.0 bogus 12.0") == []
 
 
-def _parse_run(lines, target="1.1.1.1"):
-    """Drive _run_fping's line loop over canned fping output."""
-    from smokemon import config
-    results = {}
-    for line in lines.splitlines():
-        t, sep, rest = line.partition(":")
-        t = t.strip()
-        if not sep or t not in config.TARGETS:
-            continue
-        got = ping._parse_rtts(rest)
-        if got:
-            results[t] = got
-    return results.get(target, [])
+def _parse_run(monkeypatch, lines, count=4):
+    monkeypatch.setattr(ping, "_path", ping_path.Path("eth0", None, ("1.1.1.1",)))
+    monkeypatch.setattr(config, "PING_COUNT", count)
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", lines))
+    return ping._run_fping().get("1.1.1.1", [])
 
 
 def test_duplicate_line_does_not_erase_a_good_result(monkeypatch):
@@ -94,28 +85,61 @@ def test_duplicate_line_does_not_erase_a_good_result(monkeypatch):
     reply arrives. It shares the result-line prefix, so an unguarded parse used to overwrite
     the real samples with nothing -- and a run with no samples is reported as total loss, so a
     healthy link read as a complete outage. Two cycles of that opens a crit incident."""
-    from smokemon import config
-    monkeypatch.setattr(config, "TARGETS", ["1.1.1.1"])
-    samples = _parse_run("1.1.1.1 : 12.3 11.9 12.1 12.0\n"
-                         "1.1.1.1 : duplicate for [0], 64 bytes, 12.1 ms")
+    samples = _parse_run(monkeypatch, "1.1.1.1 : 12.3 11.9 12.1 12.0\n"
+                                      "1.1.1.1 : duplicate for [0], 64 bytes, 12.1 ms")
     assert samples == [12.3, 11.9, 12.1, 12.0]
     run, _ = ping._build_run(1000.0, "1.1.1.1", samples)
     assert run["loss_pct"] == 0.0, "a duplicate reply was reported as a total outage"
 
 
 def test_diagnostic_before_the_result_does_not_block_it(monkeypatch):
-    from smokemon import config
-    monkeypatch.setattr(config, "TARGETS", ["1.1.1.1"])
-    assert _parse_run("1.1.1.1 : duplicate for [0], 64 bytes, 12.1 ms\n"
-                      "1.1.1.1 : 12.3 11.9") == [12.3, 11.9]
+    assert _parse_run(monkeypatch, "1.1.1.1 : duplicate for [0], 64 bytes, 12.1 ms\n"
+                                   "1.1.1.1 : 12.3 11.9", count=2) == [12.3, 11.9]
 
 
 def test_genuine_total_loss_is_still_recorded(monkeypatch):
     """The guard must not swallow a real outage: an all-lost line is dashes, which parse to
     Nones and are truthy, so it is a result line like any other."""
-    from smokemon import config
-    monkeypatch.setattr(config, "TARGETS", ["1.1.1.1"])
-    samples = _parse_run("1.1.1.1 : - - - -")
+    samples = _parse_run(monkeypatch, "1.1.1.1 : - - - -")
     assert samples == [None, None, None, None]
     run, _ = ping._build_run(1000.0, "1.1.1.1", samples)
     assert run["loss_pct"] == 100.0
+
+
+def test_late_and_lost_are_disjoint_percentages_of_packets_sent(monkeypatch):
+    monkeypatch.setattr(config, "PING_LATE_MS", 50)
+    monkeypatch.setattr(config, "PING_TIMEOUT_MS", 500)
+    run, rtts = ping._build_run(100, "dst", [None, 50.0, 50.1, 500.0, 500.1])
+    assert rtts == [50.0, 50.1, 500.0]
+    assert run["rtt_median"] == 50.1
+    assert run["late"] == 2 and run["late_pct"] == 40
+    assert run["timed_out"] == 2 and run["loss_pct"] == 40
+
+
+def test_no_loss_from_truncated_output(monkeypatch):
+    assert _parse_run(monkeypatch, "1.1.1.1 : - -") == []
+    assert _parse_run(monkeypatch, "1.1.1.1 : - 1.0") == []
+
+    def timeout(*args, **kwargs):
+        data = b"dst : - - - -\npeer : 5 6 7 8\nother : 1 2 3 4"
+        raise subprocess.TimeoutExpired("fping", 3, stderr=data)
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    monkeypatch.setattr(ping, "_path", ping_path.Path(None, None, ("dst", "peer", "other")))
+    assert ping._run_fping() == {"peer": [5, 6, 7, 8]}
+
+
+def test_fping_budget_covers_last_reply_even_when_cycle_runs_long(monkeypatch):
+    monkeypatch.setattr(ping, "_path", ping_path.Path("eth0", "gw", ("gw", "dst")))
+    monkeypatch.setattr(config, "PING_COUNT", 20)
+    monkeypatch.setattr(config, "PING_PERIOD", 200)
+    monkeypatch.setattr(config, "PING_TIMEOUT_MS", 1000)
+    monkeypatch.setattr(config, "PING_INTERVAL", 2)
+
+    def run(cmd, timeout, **kwargs):
+        assert cmd == [config.FPING, "-C", "20", "-p", "200", "-t", "1000", "-I", "eth0", "-q", "--", "gw", "dst"]
+        assert 4.81 < timeout < 10
+        return subprocess.CompletedProcess(cmd, 4, "", "permission denied")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert ping._run_fping() == {}

@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 from urllib.parse import urlparse
 
-from . import schema
+from . import current, schema
 
 # Shown when a viewer finds no DB yet, so first-run users know the next step.
 COLLECT_HINT = ("Nothing collected yet.  systemctl status smokemon   |   journalctl -u smokemon -f\n"
@@ -70,31 +70,43 @@ def load_ext_events(conn, since, until, node=None, limit: int = 20):
 _TERMINAL = ("close", "stale", "expired")
 
 
-def load_incidents(conn, since, until, node=None, uid=None) -> list[dict]:
+def load_incidents(conn, since, until, node=None, uid=None, *, picked=None) -> list[dict]:
     """One dict per incident, reduced from the append-only transition rows in `incidents`.
 
-    The table is a log keyed by (node, uid), never updated in place, so every read has to do
-    this reduction; there is no "current row" to select. Newest first. An incident whose open
+    Reduce transitions in source order. The optional projection selects a page of
+    (node, uid) pairs before reduction. Newest first. An incident whose open
     predates `since` is still returned from whatever transitions fall in the window -- with
     opened_ts recovered from the column the node stamps on every row, so a window that catches
     only the close still reports the true start."""
-    clauses = []
-    params = []
-    if uid:
-        clauses.append("uid=?")
-        params.append(uid)
-    if node:
-        clauses.append("node=?")
-        params.append(node)
-    clauses.append("ts BETWEEN ? AND ?")
-    params.extend([since, until])
-    nf = " WHERE " + " AND ".join(clauses)
-    rows = _q(conn, "SELECT node,uid,ts,transition,signal,entity,severity,worst_value,"
-              "opened_ts,duration_s,threshold,baseline,baseline_mad,z,detail,rule_hash "
-              "FROM incidents" + nf + " ORDER BY ts", params)
+    fields = ("node,uid,ts,transition,signal,entity,severity,worst_value,"
+              "opened_ts,duration_s,threshold,baseline,baseline_mad,z,detail,rule_hash,value")
+    cols = ",".join("i." + name for name in fields.split(","))
+    names = {r[1] for r in conn.execute("PRAGMA table_info(incidents)")}
+    is_hub = "src_id" in names
+    cols += ",i.generation" if "generation" in names else ",'legacy'"
+    cols += "".join(",i." + key if key in names else ",NULL" for key in schema.PING_PATH)
+    order = "coalesce(i.src_id,i.id)" if is_hub else "i.id"
+    if picked is not None:
+        # Force the short list to drive indexed lookups, even for an active
+        # incident opened long before the start of the displayed history.
+        subset, params = picked
+        sql = (f"SELECT {cols} FROM ({subset}) s CROSS JOIN incidents i "
+               "WHERE i.uid=s.uid AND i.node=s.node AND i.ts<=?")
+        params = [*params, until]
+    else:
+        criteria = ["i.ts BETWEEN ? AND ?"]
+        params = [since, until]
+        if uid:
+            criteria.append("i.uid=?")
+            params.append(uid)
+        if node:
+            criteria.append("i.node=?")
+            params.append(node)
+        sql = f"SELECT {cols} FROM incidents i WHERE " + " AND ".join(criteria)
+    rows = conn.execute(sql + f" ORDER BY {order}", params).fetchall()
     out: dict[tuple, dict] = {}
     for (n, uid_, ts, transition, signal, entity, severity, worst, opened, dur,
-         thresh, base, mad, z, detail, rhash) in rows:
+         thresh, base, mad, z, detail, rhash, value, generation, *path) in rows:
         inc = out.get((n, uid_))
         if inc is None:
             inc = out[(n, uid_)] = {
@@ -104,12 +116,15 @@ def load_incidents(conn, since, until, node=None, uid=None) -> list[dict]:
                 "threshold": None, "baseline": None, "baseline_mad": None, "z": None,
                 "detail": None, "rule_hash": rhash,
                 "transitions": [], "state": "ongoing"}
-        inc["transitions"].append({"ts": ts, "transition": transition})
+        inc["generation"] = generation
+        observed = dict(zip(schema.PING_PATH, path)) if signal.startswith("ping.") else {}
+        inc["transitions"].append({"ts": ts, "transition": transition, "value": value,
+                                   "detail": detail, **observed})
         if opened is not None:
             inc["opened_ts"] = opened
         # Terminal rows carry severity 'info' (they report the end, not the fault), so keep the
         # severity the opening transition evaluated -- otherwise every closed incident reads as info.
-        if transition not in _TERMINAL:
+        if transition in ("open", "reopen") or (transition not in _TERMINAL and inc["severity"] is None):
             inc["severity"] = severity
             # Likewise for the evaluation context. threshold/baseline/z are stored as they were
             # AT THE MOMENT the rule fired precisely so the incident stays interpretable after a
@@ -121,6 +136,7 @@ def load_incidents(conn, since, until, node=None, uid=None) -> list[dict]:
             inc["baseline_mad"] = mad
             inc["z"] = z
             inc["detail"] = detail
+            inc.update(observed)
         elif inc["severity"] is None:
             inc["severity"] = severity
         if worst is not None:
@@ -132,6 +148,7 @@ def load_incidents(conn, since, until, node=None, uid=None) -> list[dict]:
             inc["state"] = "closed"
         else:
             inc["ended_ts"] = None
+            inc["duration_s"] = None
             inc["state"] = "ongoing"
     for inc in out.values():
         if inc["duration_s"] is None and inc["ended_ts"] is not None:
@@ -139,32 +156,40 @@ def load_incidents(conn, since, until, node=None, uid=None) -> list[dict]:
     return sorted(out.values(), key=lambda i: i["opened_ts"], reverse=True)
 
 
-def load_incident_samples(conn, uid: str) -> list[dict]:
+def load_incident_samples(conn, uid: str, node: str | None = None) -> list[dict]:
     """Evidence samples for one incident, oldest first. Deliberately queries incident_samples
     alone: samples can arrive before their parent transition row (the shipper orders tables for
     latency, not for referential integrity), and a join would hide exactly the rows that prove
     what happened."""
+    nf, params = _filt(node)
     return [{"ts": ts, "phase": phase, "signal": signal, "entity": entity, "value": value}
             for ts, phase, signal, entity, value in _q(
                 conn, "SELECT ts,phase,signal,entity,value FROM incident_samples "
-                      "WHERE uid=? ORDER BY ts", [uid])]
+                      "WHERE uid=?" + nf + " ORDER BY ts", [uid,*params])]
+
+
+def _heartbeat_cols(conn):
+    # A CLI may be reading an older database that has not been upgraded yet.
+    allowed = {"node", "generation", *schema.columns("heartbeats")}
+    return [r[1] for r in conn.execute("PRAGMA table_info(heartbeats)") if r[1] in allowed]
 
 
 def load_heartbeats(conn, since, until, node=None) -> list[dict]:
     """Heartbeat rows in the window, oldest first, as plain dicts keyed by column name."""
     nf, np_ = _filt(node)
-    cols = ["node", *schema.columns("heartbeats")]
+    cols = _heartbeat_cols(conn)
     rows = _q(conn, f"SELECT {','.join(cols)} FROM heartbeats WHERE ts BETWEEN ? AND ?" + nf
               + " ORDER BY ts", [since, until, *np_])
     return [dict(zip(cols, r)) for r in rows]
 
 
-def latest_heartbeat(conn, node: str) -> dict | None:
+def latest_heartbeat(conn, node: str, until: float | None = None) -> dict | None:
     """The node's newest heartbeat, or None when it has never reported. Staleness is derived
     from the row's own interval_s, so a node running a slower heartbeat is not called dead."""
-    cols = ["node", *schema.columns("heartbeats")]
-    rows = _q(conn, f"SELECT {','.join(cols)} FROM heartbeats WHERE node=? ORDER BY ts DESC LIMIT 1",
-              [node])
+    cols = _heartbeat_cols(conn)
+    bound = " AND ts<=?" if until is not None else ""
+    rows = _q(conn, f"SELECT {','.join(cols)} FROM heartbeats WHERE node=?{bound} ORDER BY ts DESC,id DESC LIMIT 1",
+              [node,until] if until is not None else [node])
     return dict(zip(cols, rows[0])) if rows else None
 
 
@@ -175,6 +200,9 @@ def orphan_stats(conn, now: float | None = None) -> tuple[int, float]:
     backlog of OLD ones is not: it means transition rows are being lost while their evidence
     arrives, which no other metric would reveal. Age 0.0 when there are none."""
     now = time.time() if now is None else now
+    if current.available(conn):
+        count, oldest = conn.execute("SELECT COUNT(*), MIN(ts) FROM smoke_orphans").fetchone()
+        return count, now - oldest if oldest is not None else 0.0
     rows = _q(conn, "SELECT COUNT(*), MIN(s.ts) FROM incident_samples s WHERE NOT EXISTS ("
                     "SELECT 1 FROM incidents i WHERE i.uid = s.uid AND i.node IS s.node)", [])
     if not rows:

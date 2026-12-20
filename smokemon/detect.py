@@ -20,7 +20,6 @@ by hours; a debounce measured on wall clock would either fire on the first sampl
 from __future__ import annotations
 
 import hashlib
-import math
 from typing import NamedTuple
 
 from . import baseline, config, signals
@@ -43,6 +42,7 @@ Z_ELIGIBLE = frozenset({GAUGE, LATENCY, RATIO})
 
 SIGNAL_KINDS: dict[str, str] = {
     "ping.loss": RATIO,
+    "ping.late": RATIO,
     "ping.loss_run": RATIO,
     "ping.rtt_med": LATENCY,
     "host.temp": GAUGE,
@@ -98,6 +98,8 @@ def _r(signal, **kw) -> Rule:
 RULES: dict[str, Rule] = {
     "ping.loss": _r("ping.loss", absolute=True, trip=10.0, clear=1.0,
                     for_s=20.0, clear_for_s=60.0, cooldown_s=300.0, severity="error"),
+    "ping.late": _r("ping.late", absolute=True, trip=10.0, clear=1.0,
+                    for_s=20.0, clear_for_s=60.0, cooldown_s=300.0, severity="warn"),
     "ping.loss_run": _r("ping.loss_run", absolute=True, trip=99.5, clear=50.0,
                         for_s=20.0, clear_for_s=60.0, cooldown_s=300.0, severity="crit"),
     "ping.rtt_med": _r("ping.rtt_med", dynamic="rtt", trip_z=4.0, clear_z=2.0,
@@ -204,14 +206,25 @@ def reload_rules(spec: str | None = None) -> None:
         config.RULES_SPEC if spec is None else spec))
 
 
+def register_app_rule(name: str, *, trip: float, clear: float, direction: str,
+                      for_s: float, clear_for_s: float, severity: str) -> None:
+    """Configured application checks share the node's normal lifecycle and evidence."""
+    signal = "app." + name
+    _rules[signal] = _r(signal, absolute=True, direction=direction, trip=trip, clear=clear,
+                        for_s=for_s, clear_for_s=clear_for_s, cooldown_s=300.0,
+                        severity=severity, peak_mode="max" if direction == "+" else "min")
+    signals.reserve_app(signal)
+
+
 # ---------- state machine ----------
 
 OK, ARMED, OPEN, CLOSING, COOLDOWN = "ok", "armed", "open", "closing", "cooldown"
+STALE = "stale"
 
 
 class Action(NamedTuple):
     """A declarative instruction for incidents.py. detect never persists anything itself."""
-    op: str               # open | close | expire | persist | stale | sample
+    op: str               # open | resume | close | expire | persist | stale | sample
     key: str
     signal: str
     entity: str
@@ -229,11 +242,14 @@ class Action(NamedTuple):
     # worst moment of an incident is frequently in a sample that was not kept.
     worst: float | None = None
     detail: str = ""
+    post: tuple = ()      # snapshot at close, including when a write has to be retried
+    context: tuple = ()   # contemporaneous (signal, entity, value) observations from peers
+    ping_path: tuple = ()  # immutable at observation time, including on a database retry
 
 
 class _State:
     __slots__ = ("state", "signal", "entity", "rule", "since_mono", "onset_mono",
-                 "changed_wall", "opened_wall", "last_mono", "worst", "worst_z")
+                 "changed_wall", "opened_wall", "last_mono", "checkpoint_mono", "worst", "worst_z", "pending")
 
     def __init__(self, signal: str, entity: str, rule: Rule) -> None:
         self.state = OK
@@ -245,11 +261,31 @@ class _State:
         self.changed_wall = 0.0
         self.opened_wall = 0.0
         self.last_mono = 0.0
+        self.checkpoint_mono = 0.0
         self.worst = None
         self.worst_z = 0.0
+        self.pending: Action | None = None
 
 
 _states: dict[str, _State] = {}
+
+
+def defer(actions) -> None:
+    """Keep at most one unacknowledged transition per signal after a failed commit.
+
+    An ordinary sample is expendable. Its running peak stays in memory. Transitions
+    are barriers and must be applied in order with their original evidence.
+    """
+    for act in actions:
+        if act.op != "sample" and act.key in _states:
+            _states[act.key].pending = act
+
+
+def acknowledge(actions) -> None:
+    for act in actions:
+        st = _states.get(act.key)
+        if st is not None and st.pending is act:
+            st.pending = None
 
 
 def incident_key(signal: str, entity: str) -> str:
@@ -294,20 +330,30 @@ def _thresholds(rule: Rule, b: baseline.Baseline) -> tuple[float | None, float |
 
 
 def evaluate(signal: str, entity: str = "", value: float | None = None,
-             wall: float | None = None, mono: float | None = None) -> list[Action]:
+             wall: float | None = None, mono: float | None = None, *, context=()) -> list[Action]:
     """Feed one sample and advance that signal's state machine. Returns actions to persist.
 
     Never raises on ordinary input: a probe handing over a None or a NaN is a gap, not an
     anomaly, and must not take down the collector."""
+    key = incident_key(signal, entity)
+    st = _states.get(key)
     fed = signals.feed(signal, entity, value, wall, mono)
-    if fed is None or value is None or (isinstance(value, float) and math.isnan(value)):
+    if st is not None and st.pending is not None:
+        return [st.pending]
+    if fed is None:
+        if st is not None:
+            _break_hold(st)
         return []
     wall, mono = fed
     rule = rule_for(signal)
-    key = incident_key(signal, entity)
-    st = _states.get(key)
     if st is None:
         st = _states[key] = _State(signal, entity, rule)
+    elif mono - st.last_mono >= config.SIGNAL_STALE_S:
+        _break_hold(st)
+    # Check the deadline before the breach. A closed incident restored after a long
+    # shutdown must not turn a single failed sample into a confirmed incident.
+    if st.state == COOLDOWN and mono - st.since_mono >= rule.cooldown_s:
+        st.state = OK
     st.rule = rule
     st.last_mono = mono
 
@@ -325,43 +371,57 @@ def evaluate(signal: str, entity: str = "", value: float | None = None,
     if st.state == OK:
         if breaching:
             st.state, st.since_mono, st.onset_mono = ARMED, mono, mono
+            st.worst, st.worst_z = value, (z or 0.0)
+            if rule.for_s > 0:
+                return acts
         else:
             # The ONE place the baseline learns. Freezing everywhere else is what stops a
             # six-hour outage teaching the node that 100% loss is normal here, and why
             # COOLDOWN freezes too -- the recovery tail is not representative either.
             baseline.update(signal, entity, value, wall,
                             abs_floor=rule.abs_floor, rel_floor=rule.rel_floor)
-        return acts
+            return acts
 
     if st.state == ARMED:
         if not breaching:
             st.state = OK          # NOTHING is written. This is the flap filter.
             return acts
+        _track_worst(st, value, z)
         if mono - st.since_mono >= rule.for_s:
             st.state, st.changed_wall, st.opened_wall = OPEN, wall, wall
-            st.worst, st.worst_z = value, (z or 0.0)
-            acts.append(_open_action(st, key, rule, wall, value, trip_t, z, b))
+            st.checkpoint_mono = mono
+            acts.append(_open_action(st, key, rule, wall, value, trip_t, z, b, context))
+        return acts
+
+    if st.state == STALE:
+        # A stopped probe gave us no recovery evidence. Keep its uid until this
+        # signal actually comes back, even across a restart or a long outage.
+        if breaching:
+            st.state, st.changed_wall, st.checkpoint_mono, st.since_mono = OPEN, wall, mono, mono
+            _track_worst(st, value, z)
+            acts.append(Action(op="resume", key=key, signal=signal, entity=entity, rule=rule,
+                               wall=wall, value=value, threshold=trip_t, z=z, worst=st.worst,
+                               center=b.center, mad=b.scale(rule.abs_floor, rule.rel_floor),
+                               detail="signal resumed with fault present"))
+        elif not clearing:
+            st.since_mono = None
+        elif st.since_mono is None and rule.clear_for_s > 0:
+            st.since_mono = mono
+        elif rule.clear_for_s <= 0 or mono - st.since_mono >= rule.clear_for_s:
+            acts.append(_close_action(st, key, wall, mono, value, clear_t, z))
         return acts
 
     if st.state in (OPEN, CLOSING):
         _track_worst(st, value, z)
-        if breaching:
-            if st.state == CLOSING:
-                st.state = OPEN     # flap absorber: a bouncing signal is ONE incident
-            acts.append(Action(op="sample", key=key, signal=signal, entity=entity, rule=rule,
-                               wall=wall, value=value, phase="during", worst=st.worst))
-        elif st.state == OPEN:
+        if not clearing or breaching:
+            st.state = OPEN         # a sample inside the band cannot begin the recovery hold
+        elif st.state == OPEN and rule.clear_for_s > 0:
             st.state, st.since_mono = CLOSING, mono
-            acts.append(Action(op="sample", key=key, signal=signal, entity=entity, rule=rule,
-                               wall=wall, value=value, phase="during", worst=st.worst))
-        elif clearing and mono - st.since_mono >= rule.clear_for_s:
-            st.state, st.changed_wall, st.since_mono = COOLDOWN, wall, mono
-            acts.append(Action(
-                op="close", key=key, signal=signal, entity=entity, rule=rule, wall=wall,
-                value=value, threshold=clear_t, z=z, worst=st.worst,
-                detail=f"recovered at {_fmt(value)}"))
-        elif not clearing:
-            st.since_mono = mono    # inside the hysteresis band: neither bad nor believed well
+        elif mono - st.since_mono >= rule.clear_for_s:
+            acts.append(_close_action(st, key, wall, mono, value, clear_t, z))
+            return acts
+        acts.append(Action(op="sample", key=key, signal=signal, entity=entity, rule=rule,
+                           wall=wall, value=value, phase="during", worst=st.worst))
         return acts
 
     if st.state == COOLDOWN:
@@ -369,20 +429,37 @@ def evaluate(signal: str, entity: str = "", value: float | None = None,
             # No ARMED phase here: the condition already proved it persists, so a re-trip
             # inside cooldown is believed immediately. Onset is therefore this sample.
             st.state, st.changed_wall, st.opened_wall = OPEN, wall, wall
-            st.onset_mono = mono
+            st.onset_mono = st.checkpoint_mono = mono
             st.worst, st.worst_z = value, (z or 0.0)
             # incidents.py decides whether this continues the previous uid (within
             # reopen_window_s) or mints a new one -- it holds the persisted closed_wall.
-            acts.append(_open_action(st, key, rule, wall, value, trip_t, z, b))
-        elif mono - st.since_mono >= rule.cooldown_s:
-            st.state = OK
+            acts.append(_open_action(st, key, rule, wall, value, trip_t, z, b, context))
         return acts
 
     return acts
 
 
+def _break_hold(st: _State) -> None:
+    """Missing measurements prove neither a sustained failure nor a recovery."""
+    if st.state == ARMED:
+        st.state = OK
+    elif st.state == CLOSING:
+        st.state = OPEN
+    elif st.state == STALE:
+        st.since_mono = None
+
+
+def _close_action(st, key, wall, mono, value, clear_t, z):
+    st.state, st.changed_wall, st.since_mono = COOLDOWN, wall, mono
+    ring = signals.ring(st.signal, st.entity)
+    return Action(op="close", key=key, signal=st.signal, entity=st.entity, rule=st.rule,
+                  wall=wall, value=value, threshold=clear_t, z=z, worst=st.worst,
+                  post=tuple(ring.tail(config.INCIDENT_POST_SAMPLES)) if ring else (),
+                  detail=f"recovered at {_fmt(value)}")
+
+
 def _open_action(st: _State, key: str, rule: Rule, wall: float, value: float,
-                 trip_t: float | None, z: float | None, b: baseline.Baseline) -> Action:
+                 trip_t: float | None, z: float | None, b: baseline.Baseline, context) -> Action:
     """Build the open action, splitting the ring at the moment the breach began.
 
     Everything before onset is baseline; everything from onset to confirmation is the anomaly
@@ -395,7 +472,7 @@ def _open_action(st: _State, key: str, rule: Rule, wall: float, value: float,
         op="open", key=key, signal=st.signal, entity=st.entity, rule=rule, wall=wall,
         value=value, threshold=trip_t, z=z, center=b.center,
         mad=b.scale(rule.abs_floor, rule.rel_floor),
-        pre=tuple(pre), onset=tuple(onset),
+        pre=tuple(pre), onset=tuple(onset), worst=st.worst, context=tuple(context),
         detail=_detail(st.signal, st.entity, value, trip_t, z))
 
 
@@ -423,26 +500,29 @@ def sweep(now_mono: float, now_wall: float) -> list[Action]:
     cannot tell that from a genuine ongoing fault."""
     acts: list[Action] = []
     for key, st in list(_states.items()):
+        if st.pending is not None:
+            acts.append(st.pending)
+            continue
+        if st.state == ARMED and now_mono - st.last_mono >= config.SIGNAL_STALE_S:
+            st.state = OK
         if st.state not in (OPEN, CLOSING):
             continue
         rule = st.rule
         if now_mono - st.last_mono >= config.SIGNAL_STALE_S:
-            st.state, st.changed_wall, st.since_mono = COOLDOWN, now_wall, now_mono
+            st.state, st.changed_wall, st.since_mono = STALE, now_wall, None
             acts.append(Action(op="stale", key=key, signal=st.signal, entity=st.entity,
                                rule=rule, wall=now_wall, worst=st.worst,
                                detail="signal stopped reporting"))
             continue
-        if now_wall - st.opened_wall >= config.INCIDENT_MAX_OPEN_S:
-            st.state, st.changed_wall, st.since_mono = COOLDOWN, now_wall, now_mono
+        if now_mono - st.checkpoint_mono >= config.INCIDENT_MAX_OPEN_S:
+            st.changed_wall, st.checkpoint_mono = now_wall, now_mono
             if rule.absolute:
-                # An absolute safety rule must NOT be trained away. Disk at 96% is still bad
-                # after 24 hours. Close the run so it does not sit open forever, but keep the
-                # baseline frozen and keep saying so, rather than letting expiry become a
-                # silent auto-acknowledge of a permanent fault.
+                # This is a progress report. Preserve the open uid and any recovery hold.
                 acts.append(Action(op="persist", key=key, signal=st.signal, entity=st.entity,
                                    rule=rule, wall=now_wall, value=st.worst, worst=st.worst,
                                    detail="condition persists past max-open"))
             else:
+                st.state = OK
                 acts.append(Action(op="expire", key=key, signal=st.signal, entity=st.entity,
                                    rule=rule, wall=now_wall, value=st.worst, worst=st.worst,
                                    detail="expired; relearning baseline"))
@@ -494,6 +574,11 @@ def restore(key: str, signal: str, entity: str, state: str, changed_wall: float,
     st.worst = worst
     age = now_wall - changed_wall
     st.since_mono = now_mono if age < 0 else now_mono - age
+    st.checkpoint_mono = st.since_mono
+    if st.state == STALE:
+        st.since_mono = None
+    elif st.state == COOLDOWN and age >= st.rule.cooldown_s:
+        st.state = OK
     st.last_mono = now_mono
 
 

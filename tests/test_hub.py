@@ -420,3 +420,38 @@ def test_post_to_an_unknown_path_404s(hub_ready, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_operator_auth_is_independent_of_ingest_and_invalidates_the_view(hub_ready, monkeypatch):
+    monkeypatch.setattr(config, "OPERATOR_TOKEN", "")
+    monkeypatch.setattr(config, "HUB_SECRET", "ingest-only")
+    monkeypatch.setattr(config, "HUB_CACHE_TTL_S", 60)
+    hub.ingest(_payload(time.time() - 300))
+    srv = _server()
+    port = srv.server_address[1]
+    url = f"http://127.0.0.1:{port}/api/actions"
+
+    def action(token):
+        req = urllib.request.Request(
+            url, method="POST", data=b'{"uid":"uid-a","action":"ack"}', headers={"Authorization": "Bearer " + token}
+        )
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return json.load(r)
+
+    try:
+        with pytest.raises(urllib.error.HTTPError) as err:
+            action("ingest-only")
+        assert err.value.code == 403
+        monkeypatch.setattr(config, "OPERATOR_TOKEN", "operator-only")
+        with pytest.raises(urllib.error.HTTPError) as err:
+            action("ingest-only")
+        assert err.value.code == 401
+        path = "/api/incidents?scope=history"
+        assert not json.loads(_get(port, path)[1])["incidents"][0]["acknowledged"]
+        assert action("operator-only")["ok"]
+        assert json.loads(_get(port, path)[1])["incidents"][0]["acknowledged"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        hub._resp_cache.clear()
+        hub._resp_cache_locks.clear()

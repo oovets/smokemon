@@ -36,8 +36,14 @@ flagging even where the trade-off is documented.
 
 - hub ingest is http without tls (smokemon.hub). the shared secret travels in the
   x-smokemon-key header in cleartext. we assume the hub is exposed only over tailscale,
-  wireguard, or another private l3 link. default bind is 0.0.0.0 for setup ease -
-  production should override SMOKEMON_HUB_BIND to a specific interface.
+  wireguard, or another private link. running the module directly defaults to 0.0.0.0.
+  the installer selects a Tailscale address or loopback for a new hub.
+  the dashboard and read API expose evidence and notes without authentication.
+
+- the optional operator actions use a separate bearer token. anyone with that
+  token can acknowledge incidents, add notes and silence nodes for maintenance.
+  leave SMOKEMON_OPERATOR_TOKEN unset to disable these actions. the dashboard
+  only offers token entry over HTTPS or loopback.
 
 - fping needs raw-socket privileges (smokemon.probes.ping). install.sh grants them with
   setcap cap_net_raw+ep on the fping binary, so no sudo and no sudoers rule are needed.
@@ -45,17 +51,26 @@ flagging even where the trade-off is documented.
 
 - subprocess arguments come from env-vars (SMOKEMON_TARGETS). argv lists are passed without
   shell=True, but an operator who sets a malicious env-var already has shell access to the
-  box; treat env-var contents as trusted. the node makes no outbound requests of its own
-  beyond pinging its configured targets and POSTing to the configured hub.
+  box. treat the environment and application checks file as trusted.
+  application checks may read files and issue HTTP GETs to configured URLs.
+  the optional notification sender also connects to configured webhook URLs.
 
 - log excerpts (smokemon.probes.logexcerpt, OFF by default) read files an operator names and
   ship a capped tail of them to the hub. secrets are redacted before the text is written to
   the DB, but redaction is pattern-based and not a guarantee — only point it at files you are
   willing to have on the hub.
 
-- no replay protection on ingest currently. a captured payload can be replayed and is
-  silently absorbed by INSERT OR IGNORE on the UNIQUE(node, src_id) index, but a malicious
-  node with the secret can backfill old data. on the roadmap.
+- ingest deduplicates by node, database generation and source ID. retired ID
+  ranges prevent normal retries from recreating expired data. legacy senders
+  share a credential that can submit under any node name or generation.
+
+- optional group enrollment serves an installer and an operator-selected zipapp
+  to peers with hub access. the node executes the installer as root. trust the
+  hub and the path to it, and keep the archive free of credentials. the checksum
+  checks that the downloaded bytes match the script's release. anyone holding a
+  valid group code can enroll new names up to its limit. each new key can submit
+  only for its registered node. the hub stores digests of these keys and codes.
+  do not include installation codes or private node settings in reports.
 
 - sqlite wal on a shared host is readable by anything with file-system access. no row-level
   encryption is performed.

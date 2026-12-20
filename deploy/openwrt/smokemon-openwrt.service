@@ -1,0 +1,33 @@
+[Unit]
+Description=Smokemon OpenWrt receiver
+Wants=smokemon-hub.service
+After=smokemon-hub.service
+
+[Service]
+User=smokemon-openwrt
+Group=smoke-openwrt
+EnvironmentFile=/etc/smokemon-hub.env
+EnvironmentFile=/etc/smokemon-openwrt.env
+ExecStart=/usr/bin/python3 -I /usr/local/lib/smokemon-hub.pyz openwrt
+RuntimeDirectory=smokemon-openwrt
+RuntimeDirectoryMode=0750
+StateDirectory=smokemon-openwrt
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

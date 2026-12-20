@@ -1,8 +1,7 @@
 """Hub read API: incidents, fleet liveness, evidence, and hub self-health.
 
 Incident-first. The hub stores a transition log, not a time series, so nearly every view here
-is a reduction over `incidents` joined to its evidence by `uid`. There are no charts of normal
-operation, because normal operation is no longer recorded anywhere.
+is a reduction over `incidents` joined to its evidence by `uid`. Trends are built only from sparse heartbeat summaries.
 
 Two rules run through the whole module:
 
@@ -21,7 +20,7 @@ from __future__ import annotations
 import html
 import time
 
-from . import analyze, config, query
+from . import analyze, config, current, query, triage
 
 # Heartbeat multiples rather than absolute seconds: the node carries its own interval in the
 # row, so a node deliberately running a slower heartbeat is not declared dead by a hub-side
@@ -29,14 +28,7 @@ from . import analyze, config, query
 STALE_AFTER = 3.0
 DEAD_AFTER = 12.0
 
-_SEV_RANK = {"crit": 4, "critical": 4, "fatal": 4, "error": 3, "err": 3,
-             "warn": 2, "warning": 2, "info": 1, "": 1}
-
-
-def _rank(severity) -> int:
-    """Unknown severities rank as warn rather than info: a severity we do not recognise is
-    more likely a new elevated level than something safe to hide."""
-    return _SEV_RANK.get(str(severity or "").strip().lower(), 2)
+_rank = analyze.severity_rank
 
 
 def _rows(conn, sql, params=()):
@@ -50,6 +42,8 @@ def nodes(conn) -> list[str]:
     """Every node the hub has heard from. Incidents and events count too, not just heartbeats:
     a node that has only ever sent incidents is one whose heartbeat is broken, and hiding it
     would hide exactly the failure worth seeing."""
+    if current.available(conn):
+        return [r[0] for r in conn.execute("SELECT node FROM smoke_nodes ORDER BY node")]
     seen: set[str] = set()
     for table in ("heartbeats", "incidents", "ext_events"):
         seen |= {r[0] for r in _rows(conn, f"SELECT DISTINCT node FROM {table}") if r[0]}
@@ -69,71 +63,225 @@ def _liveness(age_s: float | None, interval_s: float | None) -> str:
     return "live"
 
 
-def fleet(conn, now: float | None = None) -> list[dict]:
-    """One row per node: liveness from the heartbeat, health from open incidents.
+def _selected(conn, since, now, node=None, scope="all", limit=None, min_severity=1, offset=0):
+    def terminal(i):
+        return i["transitions"][-1]["transition"] in ("close", "expired")
 
-    `state` deliberately keeps "we know it is broken" separate from "we have stopped hearing
-    from it". Collapsing those is how a monitoring system ends up reporting that everything is
-    fine while a node is powered off."""
-    now = time.time() if now is None else now
-    out = []
-    for node in nodes(conn):
-        hb = query.latest_heartbeat(conn, node)
-        age = (now - hb["ts"]) if hb else None
-        live = _liveness(age, (hb or {}).get("interval_s"))
-        open_incs = [i for i in query.load_incidents(conn, 0, now, node)
-                     if i["state"] == "ongoing"]
-        worst = max((_rank(i["severity"]) for i in open_incs), default=0)
+    def relevant(i):
+        if _rank(i["severity"]) < min_severity:
+            return False
+        if terminal(i):
+            return scope != "active" and i["ended_ts"] >= since
+        return scope != "history"
 
-        if live in ("dead", "unknown"):
-            state = live
-        elif open_incs:
-            state = "critical" if worst >= 4 else "degraded"
-        elif live == "stale":
-            state = "stale"
+    def order(i):
+        closed = terminal(i)
+        stamp = i["ended_ts"] if closed else i["opened_ts"]
+        return closed, -stamp, i["node"], i["uid"]
+
+    if current.available(conn):
+        # A historical CLI snapshot may predate a later close. One skewed
+        # clock must never turn every live dashboard poll into a full replay.
+        # Seek just the UIDs with a future final transition and reduce those
+        # through 'now'. The regular projection excludes that disjoint set.
+        future_sql = """SELECT DISTINCT i.node,i.uid FROM incidents i CROSS JOIN smoke_current c
+            WHERE i.ts>? AND c.node=i.node AND c.uid=i.uid AND c.last_id=i.id"""
+        params = [now]
+        if node:
+            future_sql += " AND i.node=?"
+            params.append(node)
+        future = conn.execute(future_sql + " LIMIT 1", params).fetchone()
+        take = limit + offset if future and limit is not None else limit
+        selected = current.selection(since, now, node, scope, take, min_severity, 0 if future else offset)
+        rows = query.load_incidents(conn, 0, now, picked=selected)
+        if future:
+            previous = query.load_incidents(conn, 0, now, picked=(future_sql, params))
+            rows.extend(i for i in previous if relevant(i))
         else:
-            state = "ok"
+            offset = 0
+    else:
+        # CLI on an older database without the live projection.
+        rows = [i for i in query.load_incidents(conn, 0, now, node) if relevant(i)]
+    rows.sort(key=order)
+    return rows[offset : offset + limit if limit is not None else None]
 
-        out.append({
-            "node": node, "state": state, "liveness": live,
-            "age_s": round(age, 1) if age is not None else None,
-            "open_incidents": len(open_incs), "worst_severity": worst,
-            # An open incident on a node we can no longer hear from is not evidence the fault
-            # persists: the close transition may simply have nowhere to go.
-            "open_trustworthy": live == "live",
+
+def _snapshot(conn, now):
+    """Fetch one recent observation per node without a pass through its history."""
+    hbs = {}
+    if current.available(conn):
+        cols = query._heartbeat_cols(conn)
+        values = ",".join("h." + col for col in cols)
+        for row in conn.execute(
+            f"SELECT n.node,{values} FROM smoke_nodes n LEFT JOIN heartbeats h ON h.id=("
+            "SELECT id FROM heartbeats WHERE node=n.node AND ts<=? ORDER BY ts DESC,id DESC LIMIT 1)",
+            (now,),
+        ):
+            hbs[row[0]] = dict(zip(cols, row[1:])) if row[1] else None
+    else:
+        hbs = {n: query.latest_heartbeat(conn, n, now) for n in nodes(conn)}
+    windows = triage.maintenance(conn, now)
+    out = {}
+    for node, hb in hbs.items():
+        age = now - hb["ts"] if hb else None
+        live = _liveness(age, (hb or {}).get("interval_s"))
+        h = hb or {}
+        drops = h.get("signal_drops_interval")
+        if drops is None:
+            drops = h.get("signal_drops") or 0
+        faults = [p for p in (h.get("probe_faults") or "").split(",") if p]
+        incomplete = bool(drops or faults or h.get("signals") == 0)
+        out[node] = {
+            "node": node,
+            "site": h.get("site") or "",
+            "liveness": live,
+            "state": live if live != "live" else ("incomplete" if incomplete else "ok"),
+            "age_s": round(age, 1) if hb else None,
             "heartbeat": hb,
-        })
-    order = {"dead": 0, "unknown": 1, "critical": 2, "degraded": 3, "stale": 4, "ok": 5}
-    out.sort(key=lambda r: (order.get(r["state"], 9), -r["open_incidents"], r["node"]))
+            "open_incidents": 0,
+            "unknown_incidents": 0,
+            "worst_severity": 0,
+            "open_trustworthy": live == "live" and not incomplete,
+            "coverage": "unknown" if live != "live" else ("incomplete" if incomplete else "ok"),
+            "dropped": drops,
+            "faults": faults,
+            "maintenance_until": windows.get(node),
+        }
     return out
 
 
-# ---------- incidents ----------
+def _decorate(inc, snapshot):
+    n = snapshot.get(inc["node"], {})
+    last = inc["transitions"][-1]["transition"]
+    hb = n.get("heartbeat") or {}
+    if last not in ("expired", "close") and hb.get("generation", inc["generation"]) != inc["generation"]:
+        inc["state"] = "unknown"
+        inc["unknown_reason"] = "different installation"
+    elif last in ("stale", "expired"):
+        inc["state"] = "unknown"
+        inc["unknown_reason"] = "probe silent" if last == "stale" else "rule expired"
+    elif inc["state"] == "ongoing" and n.get("liveness") != "live":
+        inc["state"] = "unknown"
+        inc["unknown_reason"] = "node silent"
+    inc["site"] = n.get("site", "")
+    inc["severity_rank"] = _rank(inc["severity"])
+    inc["unit"] = analyze.unit(inc["signal"], inc["entity"])
+    inc["maintenance_until"] = n.get("maintenance_until")
+    return inc
 
-def incidents_feed(conn, hours: float = 24.0, node: str | None = None,
-                   min_severity: int = 1, limit: int = 200,
-                   now: float | None = None) -> dict:
-    """The primary view: what broke, where, when, and whether it is still broken."""
+
+def fleet(conn, now: float | None = None) -> list[dict]:
+    now = time.time() if now is None else now
+    snapshot = _snapshot(conn, now)
+    for inc in _selected(conn, 0, now, scope="active"):
+        row = snapshot.get(inc["node"])
+        if not row:
+            continue
+        _decorate(inc, snapshot)
+        if inc["state"] == "unknown":
+            row["unknown_incidents"] += 1
+            if row["liveness"] == "live":
+                row["open_trustworthy"] = False
+            if row["state"] == "ok":
+                row["state"] = "incomplete"
+            if inc["unknown_reason"] != "node silent":
+                continue
+        row["open_incidents"] += 1
+        row["worst_severity"] = max(row["worst_severity"], inc["severity_rank"])
+        if row["liveness"] == "live":
+            row["state"] = "critical" if row["worst_severity"] >= 4 else "degraded"
+    order = {"dead": 0, "unknown": 1, "critical": 2, "degraded": 3, "stale": 4, "incomplete": 5, "ok": 6}
+    return sorted(snapshot.values(), key=lambda r: (order[r["state"]], -r["open_incidents"], r["node"]))
+
+
+def incidents_feed(
+    conn,
+    hours: float = 24.0,
+    node: str | None = None,
+    min_severity: int = 1,
+    limit: int = 200,
+    now: float | None = None,
+    scope: str = "all",
+    offset: int = 0,
+) -> dict:
+    """Open and uncertain faults always survive the history cutoff and come first."""
     now = time.time() if now is None else now
     since = now - hours * 3600
-    live = {r["node"]: r["liveness"] for r in fleet(conn, now)}
-    out = []
-    for inc in query.load_incidents(conn, since, now, node):
-        if _rank(inc["severity"]) < min_severity:
-            continue
-        if inc["state"] == "ongoing" and live.get(inc["node"]) != "live":
-            # Open incident, no recent word from the node. Calling that "ongoing" would
-            # present a guess as a fact.
-            inc = {**inc, "state": "unknown", "unknown_reason": "node silent"}
-        inc["severity_rank"] = _rank(inc["severity"])
-        out.append(inc)
-        if len(out) >= limit:
-            break
+    snapshot = _snapshot(conn, now)
+    rows = _selected(conn, since, now, node, scope, limit + 1, min_severity, offset)
+    out = [_decorate(i, snapshot) for i in rows[:limit]]
     counts = {"total": len(out), "ongoing": 0, "unknown": 0, "closed": 0}
-    for i in out:
-        counts[i["state"]] = counts.get(i["state"], 0) + 1
-    return {"since": since, "until": now, "incidents": out, "counts": counts,
-            "truncated": len(out) >= limit}
+    has_notes = triage.enabled(conn)
+    for inc in out:
+        counts[inc["state"]] += 1
+        inc["acknowledged"] = has_notes and triage.acknowledged(conn, inc["uid"])
+    return {
+        "since": since,
+        "until": now,
+        "incidents": out,
+        "counts": counts,
+        "truncated": len(rows) > limit,
+        "offset": offset,
+    }
+
+
+def overview(conn, now=None):
+    """One actionable item per related disturbance, with all source IDs retained."""
+    now = time.time() if now is None else now
+    items = incidents_feed(conn, now=now, scope="active", limit=2000)
+    groups = []
+    for group in analyze.problems(items["incidents"]):
+        root = group["root"]
+        members = group["members"]
+        samples = query.load_incident_samples(conn, root["uid"], root["node"])
+        context = [s for s in samples if s["phase"] == "context"]
+        finding, step = analyze.diagnosis(root, context)
+        if len(group["nodes"]) > 1 and root["state"] == "ongoing":
+            finding = "Multiple nodes affected at this site"
+            step = "Compare shared targets and check the site uplink before servicing individual nodes."
+        groups.append(
+            {
+                "uid": root["uid"],
+                "site": root["site"],
+                "nodes": group["nodes"],
+                "start": group["start"],
+                "last_ts": max([root["transitions"][-1]["ts"], *(s["ts"] for s in samples)]),
+                "unit": root["unit"],
+                "worst_value": root["worst_value"],
+                "finding": finding,
+                "step": step,
+                "state": root["state"],
+                "severity": root["severity"],
+                "members": [{k: i[k] for k in ("node", "uid", "signal", "entity", "acknowledged")} for i in members],
+            }
+        )
+    # Bound this summary to a small index tail. Full per-node history is
+    # available from Trends without reaggregating it on every overview poll.
+    recurring = []
+    if current.available(conn):
+        recurring = [
+            dict(node=n, signal=s, entity=e, count=count, last=t)
+            for n, s, e, count, t in conn.execute(
+                """
+                SELECT r.node, i.signal, i.entity, count(*), max(r.last_ts)
+                FROM (SELECT node,last_id,last_ts FROM smoke_current INDEXED BY smoke_history
+                      WHERE state IN ('closed','expired') AND last_ts BETWEEN ? AND ?
+                      ORDER BY last_ts DESC,node,uid LIMIT 200) r
+                CROSS JOIN incidents i WHERE i.id=r.last_id AND i.transition='close'
+                GROUP BY r.node,i.signal,i.entity HAVING count(*)>=2
+                ORDER BY 4 DESC,5 DESC,r.node,i.signal,i.entity LIMIT 5
+            """,
+                (now - 7 * 86400, now),
+            )
+        ]
+    return {
+        "problems": groups,
+        "fleet": fleet(conn, now),
+        "orphan_samples": query.orphan_stats(conn, now)[0],
+        "recurring": recurring,
+        "truncated": items["truncated"],
+        "until": now,
+    }
 
 
 def incident_detail(conn, uid: str, now: float | None = None) -> dict | None:
@@ -148,39 +296,54 @@ def incident_detail(conn, uid: str, now: float | None = None) -> dict | None:
     found = query.load_incidents(conn, 0, now, uid=uid)
     if not found:
         return None
-    inc = found[0]
-    # Same silent-node rule as incidents_feed. It has to be applied here too: the detail view
-    # is reached directly by uid, so without this one incident could read "ongoing" on the
-    # page and "unknown" in the feed -- and the more emphatic of the two would be the guess.
-    live = {r["node"]: r["liveness"] for r in fleet(conn, now)}
-    if inc["state"] == "ongoing" and live.get(inc["node"]) != "live":
-        inc = {**inc, "state": "unknown", "unknown_reason": "node silent"}
-    samples = query.load_incident_samples(conn, uid)
+    inc = _decorate(found[0], _snapshot(conn, now))
+    inc["acknowledged"] = triage.acknowledged(conn, uid)
+    inc["notes"] = triage.notes(conn, uid)
+    samples = query.load_incident_samples(conn, uid, inc["node"])
     phases: dict[str, list] = {"pre": [], "during": [], "post": []}
     for s in samples:
         phases.setdefault(s["phase"], []).append(s)
-    evidence = [{"ts": t, "source": s, "path": p, "reason": r, "bytes": b,
-                 "dropped": d, "excerpt": x}
-                for (t, s, p, r, b, d, x) in _rows(
-                    conn, "SELECT ts,source,path,reason,bytes,dropped,excerpt "
-                          "FROM log_excerpts WHERE uid=? ORDER BY ts", (uid,))]
-    return {**inc, "samples": samples, "phases": phases, "evidence": evidence}
+    evidence = [
+        {"ts": t, "source": s, "path": p, "reason": r, "bytes": b, "dropped": d, "excerpt": x}
+        for (t, s, p, r, b, d, x) in _rows(
+            conn,
+            "SELECT ts,source,path,reason,bytes,dropped,excerpt FROM log_excerpts WHERE uid=? AND node=? ORDER BY ts",
+            (uid, inc["node"]),
+        )
+    ]
+    context = phases.get("context", [])
+    finding, step = analyze.diagnosis(inc, context)
+    events = [
+        {"ts": t, "source": source, "event": event, "detail": text}
+        for t, source, event, text in _rows(
+            conn,
+            "SELECT ts,source,event,detail FROM ext_events WHERE node=? AND uid=? ORDER BY ts DESC LIMIT 50",
+            (inc["node"], uid),
+        )
+    ]
+    return {
+        **inc,
+        "samples": [s for s in samples if s["phase"] != "context"],
+        "phases": phases,
+        "evidence": evidence,
+        "context": context,
+        "finding": finding,
+        "step": step,
+        "events": events,
+    }
 
 
 def incident_density(conn, hours: float = 168.0, now: float | None = None) -> dict:
     """Incidents per node per hour. Replaces the old loss heatmap.
 
-    The old grid coloured cells by measured loss, which made an hour with no samples
-    indistinguishable from an hour that was fine -- it answered "where do we have data" while
-    appearing to answer "where was it bad". Counting incidents inverts that correctly: an empty
-    cell means nothing happened, which is exactly what the node now records."""
+    Empty cells indicate no recorded incident. Use heartbeat trends to check coverage."""
     now = time.time() if now is None else now
     since = now - hours * 3600
     hour0 = int(since // 3600) * 3600
     n = int((now - hour0) // 3600) + 1
     counts: dict[str, list] = {}
     worst: dict[str, list] = {}
-    for inc in query.load_incidents(conn, since, now):
+    for inc in _selected(conn, since, now):
         row = counts.setdefault(inc["node"], [0] * n)
         wrow = worst.setdefault(inc["node"], [0] * n)
         # An incident occupies every hour it spanned, not only the one it opened in: a six-hour
@@ -206,18 +369,20 @@ def open_incident_alerts(conn, now: float | None = None) -> dict[str, dict]:
     Incidents on nodes we cannot currently hear from are excluded: paging someone about a
     fault we are no longer receiving updates for produces an alert that can never clear."""
     now = time.time() if now is None else now
-    trustworthy = {r["node"]: r["liveness"] == "live" for r in fleet(conn, now)}
+    snapshot = _snapshot(conn,now)
     out = {}
-    for inc in query.load_incidents(conn, 0, now):
-        if inc["state"] != "ongoing" or not trustworthy.get(inc["node"]):
+    for inc in _selected(conn,0,now,scope="active"):
+        _decorate(inc,snapshot)
+        if inc["state"] != "ongoing":
             continue
         where = f"{inc['signal']}/{inc['entity']}" if inc["entity"] else inc["signal"]
         detail = f"{where} for {analyze._dur(now - inc['opened_ts'])}"
         if inc["worst_value"] is not None:
-            detail += f", worst {inc['worst_value']:g}"
+            detail += f", worst {inc['worst_value']:g}{inc['unit']}"
         out[inc["uid"]] = {"key": inc["uid"], "node": inc["node"], "kind": inc["signal"],
                            "label": inc["entity"] or "-", "severity": _rank(inc["severity"]),
-                           "detail": detail}
+                           "detail": detail, "site":inc["site"], "opened_ts":inc["opened_ts"],
+                           "suppressed":bool(inc["maintenance_until"] or triage.acknowledged(conn,inc["uid"]))}
     return out
 
 
@@ -342,7 +507,7 @@ def prometheus(conn, now: float | None = None) -> str:
                      "gauge", age)
     lines += _metric("smokemon_orphan_samples",
                      "Incident samples whose parent transition has not arrived yet", "gauge",
-                     [("", hub_health(conn, now)["orphan_samples"])])
+                     [("", query.orphan_stats(conn, now)[0])])
     return "\n".join(lines) + "\n"
 
 
@@ -378,3 +543,39 @@ FAVICON_SVG = (
     b'<path d="M2 12h3.5l2-7 4 15 3-10 1.5 3H22" fill="none" stroke="#58a6ff" stroke-width="2" '
     b'stroke-linecap="round" stroke-linejoin="round"/></svg>'
 )
+
+
+def trends(conn, node, hours=168.0, now=None):
+    """Fixed-cost response from sparse heartbeat summaries, with gaps left explicit."""
+    now = time.time() if now is None else now
+    hours = max(1.0, min(2160.0, hours))
+    since = now - hours * 3600
+    import math
+
+    bucket = max(300, math.ceil(hours * 3600 / 96))
+    count = math.ceil(hours * 3600 / bucket)
+    late = "avg(ping_late_pct)" if "ping_late_pct" in query._heartbeat_cols(conn) else "NULL"
+    rows = conn.execute(
+        f"""SELECT min(?,cast((ts-?)/? AS INTEGER)), count(*), avg(ping_loss_pct), avg(ping_rtt_ms),
+                  avg(cpu_pct), max(temp_c), max(disk_used_pct), max(mem_used_pct), max(db_mb),
+                  sum(signal_drops_interval), max(agent_uptime_s), {late}
+           FROM heartbeats WHERE node=? AND ts BETWEEN ? AND ? GROUP BY 1 ORDER BY 1""",
+        (count - 1, since, bucket, node, since, now),
+    )
+    fields = ("bucket", "heartbeats", "loss", "rtt", "cpu", "temp", "disk", "mem", "db", "drops", "uptime", "late")
+    points = [dict(zip(fields, r)) for r in rows]
+    frequent = conn.execute(
+        """SELECT signal, entity, count(DISTINCT uid), max(ts) FROM incidents
+           WHERE node=? AND ts BETWEEN ? AND ? AND transition IN ('open','reopen')
+           GROUP BY signal,entity ORDER BY 3 DESC,4 DESC LIMIT 10""",
+        (node, since, now),
+    )
+    return {
+        "node": node,
+        "since": since,
+        "until": now,
+        "bucket_s": bucket,
+        "bucket_count": count,
+        "points": points,
+        "recurring": [dict(signal=s, entity=e, count=n, last=t) for s, e, n, t in frequent],
+    }

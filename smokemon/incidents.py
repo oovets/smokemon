@@ -18,10 +18,18 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 import time
+from typing import NamedTuple
 
-from . import config, core, detect, events, schema
+from . import baseline, config, core, detect, events, schema, signals
 
 SCHEMA_VERSION = 1
+_ping_path: tuple = ()
+
+
+def set_ping_path(iface: str | None, gateway: str | None, timeout_ms: int | None, late_ms: int | None) -> None:
+    """Set the path for the next observations on this node's single scheduler thread."""
+    global _ping_path
+    _ping_path = (iface, gateway, timeout_ms, late_ms)
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS incident_state (
@@ -45,7 +53,7 @@ CREATE TABLE IF NOT EXISTS incident_state (
 def ensure_table(conn) -> None:
     """Node-local. Deliberately NOT in schema._BODY -- membership there is the ship switch,
     and this is mutable working state the hub must never receive (log_cursors precedent)."""
-    conn.executescript(_DDL)
+    conn.execute(_DDL)
 
 
 def mint_uid(key: str, opened_wall: float) -> str:
@@ -54,10 +62,24 @@ def mint_uid(key: str, opened_wall: float) -> str:
     return hashlib.sha1(f"{key}|{opened_wall:.3f}".encode()).hexdigest()[:16]
 
 
-def _row(conn, key: str):
-    return conn.execute(
-        "SELECT uid, signal, entity, state, opened_ts, changed_ts, closed_wall, worst_value, "
-        "n_written, next_step_s, last_kept FROM incident_state WHERE key=?", (key,)).fetchone()
+class _Stored(NamedTuple):
+    uid: str
+    state: str
+    opened_ts: float
+    changed_ts: float
+    closed_wall: float | None
+    worst_value: float | None
+    n_written: int
+    next_step_s: float
+    last_kept: float | None
+    last_ts: float | None
+
+
+def _row(conn, key: str) -> _Stored | None:
+    row = conn.execute(
+        "SELECT uid, state, opened_ts, changed_ts, closed_wall, worst_value, "
+        "n_written, next_step_s, last_kept, last_ts FROM incident_state WHERE key=?", (key,)).fetchone()
+    return _Stored(*row) if row else None
 
 
 def _upsert(conn, key: str, **cols) -> None:
@@ -115,7 +137,7 @@ def load_open(conn, now_mono: float | None = None, now_wall: float | None = None
     try:
         rows = conn.execute(
             "SELECT key, signal, entity, state, opened_ts, changed_ts, worst_value "
-            "FROM incident_state WHERE state IN ('open','closing','cooldown')").fetchall()
+            "FROM incident_state WHERE state IN ('open','closing','cooldown','stale')").fetchall()
     except sqlite3.OperationalError:
         return 0
     for key, signal, entity, state, opened, changed, worst in rows:
@@ -153,13 +175,14 @@ def _transition(conn, *, uid, transition, act, worst=None, opened_ts=None,
         "signal": act.signal, "entity": act.entity, "kind": rule.kind,
         "rule": rule.signal, "rule_hash": detect.rule_hash(rule),
         "detector_version": detect.DETECTOR_VERSION, "schema_version": SCHEMA_VERSION,
-        "severity": rule.severity if transition in ("open", "reopen", "persist") else "info",
+        "severity": rule.severity if transition in ("open", "reopen", "update", "persistent") else "info",
         "value": act.value, "threshold": act.threshold, "baseline": act.center,
         "baseline_mad": act.mad, "z": act.z,
         "peak_mode": rule.peak_mode, "worst_value": worst,
         "comparison_direction": rule.direction,
         "opened_ts": opened_ts, "duration_s": duration_s, "n_samples": n_samples,
         "detail": act.detail,
+        **dict(zip(schema.PING_PATH, act.ping_path)),
     }])
 
 
@@ -171,130 +194,167 @@ def _samples(conn, uid: str, act, pairs, phase: str) -> None:
          "entity": act.entity, "value": val} for ts, val in pairs])
 
 
+def _worst(prev: _Stored | None, act) -> float | None:
+    # A flap may reuse a uid. Keep its extremum even though the detector starts
+    # a new run without knowing whether this occurrence is a reopen.
+    value = act.worst if act.worst is not None else act.value
+    if not prev or prev.worst_value is None:
+        return value
+    if value is None:
+        return prev.worst_value
+    if act.rule.peak_mode == "max_abs_z":
+        return value
+    choose = min if act.rule.peak_mode == "min" else max
+    return choose(prev.worst_value, value)
+
+
 def _apply_open(conn, act) -> None:
     prev = _row(conn, act.key)
-    reopen = False
-    if prev is not None:
-        prev_uid, _s, _e, _st, prev_opened, _ch, closed_wall, _w, _n, _ns, _lk = prev
-        # Reopen policy: the same uid continues the same OCCURRENCE only inside
-        # reopen_window_s. Reusing it forever would fold a morning outage and an evening
-        # outage into one semantically enormous incident; minting a new uid every time would
-        # turn a flapping link into a dozen incidents. The window separates the two cases,
-        # and is deliberately NOT the same knob as cooldown_s -- cooldown governs when the
-        # detector may trip again, this governs whether it counts as the same event.
-        if closed_wall and (act.wall - closed_wall) <= config.INCIDENT_REOPEN_WINDOW_S:
-            uid, opened_ts, reopen = prev_uid, (prev_opened or act.wall), True
-    if not reopen:
-        uid, opened_ts = mint_uid(act.key, act.wall), act.wall
+    if prev and not (prev.closed_wall is not None and
+                     0 <= act.wall - prev.closed_wall <= config.INCIDENT_REOPEN_WINDOW_S):
+        prev = None
+    uid = prev.uid if prev else mint_uid(act.key, act.wall)
+    opened_ts = prev.opened_ts if prev else act.wall
+    transition = "reopen" if prev else "open"
+    worst = _worst(prev, act)
+    _transition(conn, uid=uid, transition=transition, act=act,
+                worst=worst, opened_ts=opened_ts)
+    if act.rule.dynamic or act.rule.trip_z is not None:
+        baseline.checkpoint(conn, act.signal, act.entity)
 
-    # Under a storm, keep detecting but stop paying for evidence. Degrade detail, never
-    # detection.
-    budget = open_count(conn) < config.INCIDENT_MAX_OPEN
-    _transition(conn, uid=uid, transition="reopen" if reopen else "open", act=act,
-                worst=act.value, opened_ts=opened_ts)
-    onset = act.onset or ((act.wall, act.value),)
+    # Degrade evidence, never detection. A NULL last_kept marks a storm-shed
+    # incident for its entire life, including samples, recovery and reopens.
+    budget = prev.last_kept is not None if prev else open_count(conn) < config.INCIDENT_MAX_OPEN
+    written = prev.n_written if prev else 0
     if budget:
-        _samples(conn, uid, act, act.pre, "pre")
+        if not prev:
+            _samples(conn, uid, act, act.pre, "pre")
+            if act.context:
+                schema.insert(conn, "incident_samples", [
+                    {"ts": act.wall, "uid": uid, "phase": "context", "signal": signal,
+                     "entity": entity, "value": val} for signal, entity, val in act.context])
+        onset = (act.onset or ((act.wall, act.value),))[:max(0, config.INCIDENT_DURING_MAX - written)]
         _samples(conn, uid, act, onset, "during")
+        written += len(onset)
     _upsert(conn, act.key, uid=uid, signal=act.signal, entity=act.entity,
             rule_hash=detect.rule_hash(act.rule), state=detect.OPEN,
             opened_ts=opened_ts, changed_ts=act.wall, closed_wall=None, last_ts=act.wall,
-            worst_value=act.value, n_written=len(onset) if budget else 0,
-            next_step_s=config.INCIDENT_DURING_STEP0,
+            worst_value=worst, n_written=written, next_step_s=config.INCIDENT_DURING_STEP0,
             last_kept=act.wall if budget else None)
-    # Emit through the existing event path rather than calling ship.expedite() directly: that
-    # keeps one coalesced shipping mechanism and reuses the feedback-loop guard. source is the
-    # signal family, never "collector", which expedite deliberately skips.
-    events._emit(conn, act.signal.split(".")[0], act.rule.severity,
-                 "incident-open" if not reopen else "incident-reopen", act.detail, uid=uid)
+    events.record(conn, act.signal.split(".")[0], act.rule.severity,
+                  f"incident-{transition}", act.detail, uid=uid, ts=act.wall)
 
 
-def _apply_sample(conn, act) -> None:
-    prev = _row(conn, act.key)
-    if prev is None:
-        return
-    uid, _s, _e, _st, _op, _ch, _cw, worst, n_written, next_step, last_kept = prev
-    keep, next_step2 = _keep_during(n_written, act.wall, last_kept, next_step)
+# A new extreme goes out immediately on first change, then on the evidence
+# ladder or at most once per 15 min between ladder steps. The latest running
+# extreme always accompanies a close, stale or persistent transition.
+_PEAK_INTERVAL = 900.0
+
+
+def _apply_sample(conn, act, prev: _Stored) -> bool:
+    keep, step = _keep_during(prev.n_written, act.wall, prev.last_kept, prev.next_step_s)
+    keep = keep and prev.last_kept is not None
+    worst = _worst(prev, act)
+    changed = worst != prev.worst_value
+    publish = changed and (keep or prev.last_ts is None or prev.last_ts == prev.changed_ts
+                           or act.wall - prev.last_ts >= _PEAK_INTERVAL or act.wall < prev.last_ts)
+    if not keep and not publish:
+        return False
     if keep:
-        _samples(conn, uid, act, [(act.wall, act.value)], "during")
-    # worst_value is persisted on every sample, kept or not: decimation routinely discards the
-    # very sample that was the peak, and it must still survive a restart.
-    _update(conn, act.key, last_ts=act.wall,
-            worst_value=act.worst if act.worst is not None else worst,
-            n_written=n_written + (1 if keep else 0), next_step_s=next_step2,
-            last_kept=act.wall if keep else last_kept)
+        _samples(conn, prev.uid, act, [(act.wall, act.value)], "during")
+    if publish:
+        _transition(conn, uid=prev.uid, transition="update", act=act,
+                    worst=worst, opened_ts=prev.opened_ts)
+    _update(conn, act.key, last_ts=act.wall if publish else prev.last_ts,
+            worst_value=worst, n_written=prev.n_written + int(keep),
+            next_step_s=step if keep else prev.next_step_s,
+            last_kept=act.wall if keep else prev.last_kept)
+    return True
 
 
-def _apply_terminal(conn, act, transition: str) -> None:
-    prev = _row(conn, act.key)
-    if prev is None:
-        return
-    uid, _s, _e, _st, opened_ts, _ch, _cw, worst, n_written, _ns, _lk = prev
-    if act.worst is not None:
-        worst = act.worst
-    duration = (act.wall - opened_ts) if opened_ts else None
-    _transition(conn, uid=uid, transition=transition, act=act, worst=worst,
-                opened_ts=opened_ts, duration_s=duration, n_samples=n_written)
-    from . import signals
-    ring = signals.ring(act.signal, act.entity)
-    if ring and transition == "close":
-        _samples(conn, uid, act, ring.tail(config.INCIDENT_POST_SAMPLES), "post")
-    _update(conn, act.key, state=detect.COOLDOWN, changed_ts=act.wall,
-            closed_wall=act.wall, worst_value=worst)
-    events._emit(conn, act.signal.split(".")[0], "info", f"incident-{transition}",
-                 act.detail or "", uid=uid)
-
-
-_HANDLERS = {
-    "open": _apply_open,
-    "sample": _apply_sample,
+# The local state and the shipped transition have different purposes. A
+# persistent fault still needs to close, and a missing signal may come back.
+_TRANSITIONS = {
+    "close": ("close", detect.COOLDOWN),
+    "stale": ("stale", detect.STALE),
+    "expire": ("expired", detect.OK),
+    "persist": ("persistent", detect.OPEN),
+    "resume": ("reopen", detect.OPEN),
 }
-_TERMINAL = {"close": "close", "stale": "stale", "expire": "expired", "persist": "persistent"}
+
+
+def _apply_transition(conn, act, prev: _Stored) -> None:
+    transition, state = _TRANSITIONS[act.op]
+    worst = _worst(prev, act)
+    duration = max(0.0, act.wall - prev.opened_ts) if state != detect.OPEN else None
+    _transition(conn, uid=prev.uid, transition=transition, act=act, worst=worst,
+                opened_ts=prev.opened_ts, duration_s=duration, n_samples=prev.n_written)
+    if state == detect.COOLDOWN and prev.last_kept is not None and not conn.execute(
+            "SELECT 1 FROM incident_samples WHERE uid=? AND phase='post' LIMIT 1", (prev.uid,)).fetchone():
+        _samples(conn, prev.uid, act, act.post, "post")
+    if act.op == "expire":
+        baseline.forget_stored(conn, act.signal, act.entity)
+    _update(conn, act.key, state=state, changed_ts=act.wall, last_ts=act.wall,
+            closed_wall=act.wall if state == detect.COOLDOWN else None, worst_value=worst)
+    severity = act.rule.severity if act.op == "resume" else "info"
+    events.record(conn, act.signal.split(".")[0], severity, f"incident-{transition}",
+                  act.detail or "", uid=prev.uid, ts=act.wall)
 
 
 def apply(conn, actions) -> int:
-    """Persist a batch of detector actions. Returns actions applied.
+    """Commit transitions, state, events and evidence together. Return persisted count.
 
-    Every action's transition row, its sample rows and its incident_state upsert land in ONE
-    commit, so the node's own database is never internally inconsistent -- there is no window
-    in which a close row exists without the state having moved, or vice versa. Batching also
-    keeps an incident to a handful of commits rather than one per sample.
-
-    Best-effort against a contended DB, matching the probe convention: a lost write means the
-    condition is re-observed and re-acted on next cycle, which is far better than taking the
-    collector down."""
+    A transient DB failure defers each transition at its own signal. The detector
+    offers it again at the next observation or sweep, including for a silent probe.
+    """
     if not actions:
         return 0
     if config.DETECT_DRYRUN:
         for act in actions:
-            if act.op != "sample":     # sample spam would drown the interesting transitions
+            if act.op != "sample":
                 core.log(f"dryrun: {act.op} {act.signal}"
                          f"{'/' + act.entity if act.entity else ''} -- {act.detail}")
         return 0
-    ensure_table(conn)
     n = 0
     try:
+        ensure_table(conn)
         for act in actions:
-            handler = _HANDLERS.get(act.op)
-            if handler is not None:
-                handler(conn, act)
-            elif act.op in _TERMINAL:
-                _apply_terminal(conn, act, _TERMINAL[act.op])
+            if act.op == "open":
+                _apply_open(conn, act)
             else:
-                continue
+                prev = _row(conn, act.key)
+                if prev is None:
+                    raise sqlite3.OperationalError(f"missing incident state for {act.key}")
+                if act.op == "sample":
+                    if not _apply_sample(conn, act, prev):
+                        continue
+                else:
+                    _apply_transition(conn, act, prev)
             n += 1
-        conn.commit()
+        if n:
+            conn.commit()
     except sqlite3.OperationalError as exc:
-        core.log(f"incidents: could not persist ({exc}); will re-observe")
+        detect.defer(actions)
+        signals.report_probe("incidents", "database unavailable")
+        core.log(f"incidents: could not persist ({exc}); retrying transitions")
         try:
             conn.rollback()
         except sqlite3.Error:
             pass
         return 0
+    except Exception:
+        conn.rollback()
+        raise
+    detect.acknowledge(actions)
+    if n:
+        signals.report_probe("incidents", None)
     return n
 
 
 def evaluate(conn, signal: str, entity: str = "", value: float | None = None,
-             wall: float | None = None) -> int:
+             wall: float | None = None, *, context=()) -> int:
     """Convenience for probes: feed a sample and persist whatever it triggers."""
-    return apply(conn, detect.evaluate(signal, entity, value, wall))
+    actions = detect.evaluate(signal, entity, value, wall, context=context)
+    if actions and signal.startswith("ping.") and _ping_path:
+        actions = [a if a.ping_path else a._replace(ping_path=_ping_path) for a in actions]
+    return apply(conn, actions)

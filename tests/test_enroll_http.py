@@ -1,0 +1,180 @@
+"""Install and ship through the real loopback hub, with no external requests."""
+
+import hashlib
+import json
+import secrets
+import sqlite3
+import subprocess
+import threading
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from smokemon import config, core, enroll, hub, schema, ship
+
+ARCHIVE = b"PK\x03\x04test archive\x00\xff"
+
+
+def _key():
+    return "smn1_" + secrets.token_hex(32)
+
+
+@pytest.fixture
+def request_hub(hub_conn, hub_db, tmp_path, monkeypatch):
+    archive = tmp_path / "smokemon.pyz"
+    archive.write_bytes(ARCHIVE)
+    monkeypatch.setattr(config, "ENROLL_ARCHIVE", str(archive))
+    monkeypatch.setattr(config, "HUB_SECRET", secrets.token_hex(32))
+    monkeypatch.setattr(config, "HUB_CACHE_TTL_S", 0)
+    monkeypatch.setattr(hub, "_conn", hub_conn)
+    monkeypatch.setattr(hub, "_last_prune", 0)
+    monkeypatch.setattr(hub, "_ingest_events", deque())
+    with closing(core.connect_ro(str(hub_db))) as ro, ThreadingHTTPServer(("127.0.0.1", 0), hub.Handler) as server:
+        monkeypatch.setattr(hub, "_ro_conn", ro)
+        monkeypatch.setattr(config, "PUBLIC_URL", f"http://127.0.0.1:{server.server_port}")
+
+        def send(path, payload=None, headers=None):
+            with closing(HTTPConnection(*server.server_address, timeout=5)) as client:
+                body = json.dumps(payload).encode() if payload is not None else None
+                options = {"Content-Type": "application/json", **(headers or {})}
+                client.request("POST" if body else "GET", path, body, options)
+                response = client.getresponse()
+                return response.status, response.read()
+
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        try:
+            yield send
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+@pytest.mark.parametrize(("setting", "value"), [
+    ("ENROLL_ARCHIVE", ""), ("PUBLIC_URL", "http://example.invalid"), ("HUB_SECRET", "changeme"),
+])
+def test_installation_requires_explicit_private_hub_configuration(request_hub, monkeypatch, setting, value):
+    monkeypatch.setattr(config, setting, value)
+    assert request_hub("/install")[0] == 404
+    assert request_hub("/install/smokemon.pyz")[0] == 404
+    assert request_hub("/api/enroll", {"node": "pi", "key": _key(), "code": ""})[0] == 404
+
+
+def test_invalid_enrollment_bodies_are_rejected_without_echoing_credentials(request_hub):
+    key = _key()
+    for data, expected in (([key], 400), ({"node": "pi", "key": key, "code": "x" * 2048}, 413)):
+        status, reply = request_hub("/api/enroll", data)
+        assert status == expected and key.encode() not in reply
+
+
+def test_installer_pins_configured_hub_and_archive_without_leaking_credentials(request_hub, hub_conn):
+    code = enroll.issue(hub_conn, uses=2, minutes=30, site="lab")
+    key = _key()
+    status, reply = request_hub("/api/enroll", {"node": "pi", "key": key, "code": code})
+    assert status == 200 and json.loads(reply)["site"] == "lab"
+    status, script = request_hub("/install", headers={"Host": "other.invalid"})
+    assert status == 200 and config.PUBLIC_URL.encode() in script and b"other.invalid" not in script
+    assert b"smokemon-desk.service" in script and b"User=smokemon-desk" in script
+    assert request_hub("/install/smokemon.pyz") == (200, ARCHIVE)
+    assert hashlib.sha256(ARCHIVE).hexdigest().encode() in script
+    subprocess.run(["bash", "-n"], input=script, check=True, timeout=5)
+    for secret in (config.HUB_SECRET, key, code):
+        assert secret.encode() not in script + reply
+
+
+def test_only_successful_new_registrations_consume_the_batch(request_hub, hub_conn, seed):
+    seed.heartbeat("existing", time.time())
+    code = enroll.issue(hub_conn, uses=2, minutes=30, site="lab")
+    first = {"node": "pi-1", "key": _key(), "code": code}
+
+    def register(**changes):
+        return request_hub("/api/enroll", first | changes)[0]
+
+    assert register(code="") == 401
+    assert register(code=secrets.token_hex(16)) == 401
+    assert register(node="bad\nname") == 400
+    assert register(key="not-a-node-key") == 400
+    assert register(node="EXISTING") == 409
+    assert register() == 200
+    assert register(code="") == 200
+    assert register(key=_key()) == 409
+    assert register(node="PI-1", key=_key()) == 409
+    assert register(node="pi-2") == 403
+    assert register(node="pi-2", key=_key()) == 200
+    assert register(node="pi-3", key=_key()) == 401
+    assert register(code="") == 200
+
+
+def test_expiry_blocks_new_nodes_but_not_confirmation_of_a_previous_claim(request_hub, hub_conn):
+    code = enroll.issue(hub_conn, uses=2, minutes=1)
+    first = {"node": "pi", "key": _key(), "code": code}
+    assert request_hub("/api/enroll", first)[0] == 200
+    with hub_conn:
+        hub_conn.execute("UPDATE node_invites SET expires=0")
+    assert request_hub("/api/enroll", {"node": "other", "key": _key(), "code": code})[0] == 401
+    assert request_hub("/api/enroll", first | {"code": ""})[0] == 200
+
+
+def test_parallel_installers_cannot_claim_the_same_last_place(request_hub, hub_conn):
+    code = enroll.issue(hub_conn, uses=1, minutes=30, site="lab")
+    start = threading.Barrier(2)
+
+    def register(name):
+        start.wait(timeout=5)
+        return request_hub("/api/enroll", {"node": name, "key": _key(), "code": code})[0]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(register, ("pi-1", "pi-2"))) == [200, 401]
+
+
+def test_node_key_is_scoped_to_the_batch_header_and_every_row(request_hub, hub_conn):
+    code = enroll.issue(hub_conn, uses=2, minutes=30, site="lab")
+    key = _key()
+    assert request_hub("/api/enroll", {"node": "pi", "key": key, "code": code})[0] == 200
+
+    def post(secret, node, last_row):
+        tables = {
+            "device_facts": {"columns": ["id", "ts", "key", "node"], "rows": [[1, 200, "model", node]]},
+            "heartbeats": {"columns": ["id", "ts", "node"], "rows": [[1, 200, node], [2, 300, last_row]]},
+        }
+        return request_hub("/ingest", {"node": node, "tables": tables}, {"X-Smokemon-Key": secret})[0]
+
+    assert post(code, "pi", "pi") == 401
+    assert post(key, "other", "other") in (401, 403)
+    assert post(key, "pi", "other") in (400, 401, 403)
+    for table in ("device_facts", "heartbeats", "ingest_log"):
+        assert hub_conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
+    assert post(config.HUB_SECRET, "legacy", "legacy") == 200
+    assert post(key, "pi", "pi") == 200
+
+
+def test_shipper_acknowledgement_and_revocation(request_hub, hub_conn, monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr(config, "NODE", "pi")
+    code = enroll.issue(hub_conn, uses=1, minutes=30, site="lab")
+    key = _key()
+    assert request_hub("/api/enroll", {"node": "pi", "key": key, "code": code})[0] == 200
+    url = config.PUBLIC_URL + "/ingest"
+    with closing(sqlite3.connect(":memory:")) as node:
+        schema.init_node(node)
+        ship.init_state(node)
+        heartbeat = {"ts": time.time(), "interval_s": 300, "site": "lab", "signals": 5}
+        schema.insert_one(node, "heartbeats", heartbeat, node="pi")
+        node.commit()
+        assert ship.drain(node, [(url, key)]) == 1
+        status, body = request_hub("/api/fleet")
+        assert status == 200 and key.encode() not in body
+        row, = json.loads(body)["fleet"]
+        assert row["node"] == "pi" and row["liveness"] == "live"
+        assert enroll.revoke(hub_conn, "pi")
+        assert request_hub("/api/enroll", {"node": "pi", "key": key, "code": ""})[0] == 403
+        schema.insert_one(node, "heartbeats", heartbeat, node="pi")
+        node.commit()
+        assert ship.drain(node, [(url, key)]) == 0
+        assert ship._last(node, config.hub_dest(url), "heartbeats") == 1
+        assert hub_conn.execute("SELECT COUNT(*) FROM heartbeats").fetchone() == (1,)

@@ -1,36 +1,22 @@
 #!/usr/bin/env bash
-# Reinstall the current smokemon code on a set of hosts: binary and units are always replaced,
-# the local database is preserved unless --purge-data is passed (see below).
+# Deploy the single-file agent and systemd service. Keep existing configuration and data.
 #
-# This is deliberately a reprovision, not an update. Two reasons a plain `update.sh` will not
-# work here:
+# Usage:
+#   sudo smokemon-fleet --hub-url https://hub.example/ingest --hosts-file nodes.txt
+#   sudo smokemon-fleet --hub-url https://hub.example/ingest --yes host1 host2
+#   sudo smokemon-fleet --tailscale 'site-*' --ssh-user admin --jobs 4 --limit 3
 #
-#   * The repository history was squashed, so an existing /opt/smokemon checkout has no common
-#     ancestor with origin/main. install.sh's `git pull --ff-only` fails on every host that
-#     already has one, and it fails AFTER it has started, leaving a half-updated node.
-#   * The old schema is gone. Nothing in an old node database is readable by the new code, and
-#     nothing in it is worth reading.
-#
-# Usage, run from the hub (where the secret is already on disk and the API is local):
-#   scripts/fleet-reprovision.sh --yes host1 host2 ...
-#   scripts/fleet-reprovision.sh --yes --hosts-file nodes.txt --jobs 6
-#
-# From anywhere else, pass --secret S explicitly.
-#
-# Destructive steps require --yes. Without it the script prints exactly what it would run.
-#
-# /var/lib/smokemon (the node's local DB) is preserved by default -- only the binary and unit
-# files are replaced. Pass --purge-data for a genuine from-scratch reprovision (a node still
-# carrying a truly old, incompatible schema; a corrupted local DB). Routine reruns -- e.g. an
-# hourly "make sure the fleet has current code" cron -- must NOT wipe it: the hub dedupes
-# shipped rows on (node, src_id), and src_id is the node's local autoincrement id. Wiping the
-# DB resets that counter to 1 while the hub still remembers the node's old high-water mark, so
-# every row shipped after the wipe collides with old history and is silently dropped by
-# INSERT OR IGNORE -- heartbeats included, which is why a purged node reads "unknown" on the
-# dashboard for as long as it takes its fresh ids to climb back past where they left off.
+# Set --hub-url or SMOKEMON_HUB_URL. On a hub with an explicit Tailscale bind,
+# the local IPv4 address and configured port are also supported.
+# Run on the hub to read /etc/smokemon.env or supply --secret elsewhere.
+# New nodes get the supplied hub and key. Configured nodes retain their own destinations
+# and credentials. Use --targets to override ping targets explicitly.
+# --yes applies changes. Without it, only a redacted plan is shown.
+# --purge-data also removes the node's local database, including unsent observations.
+# --housekeeping also cleans old system logs, apt caches, and disabled snap revisions.
 set -euo pipefail
 
-HUB_URL="${SMOKEMON_HUB_URL:-http://100.127.203.7:8765/ingest}"
+HUB_URL="${SMOKEMON_HUB_URL:-}"
 HUB_API="${HUB_URL%/ingest}"
 SECRET="${SMOKEMON_SECRET:-}"
 SSH_USER="${SSH_USER:-}"
@@ -41,6 +27,7 @@ YES=0
 LIMIT=0
 PURGE_DATA=0
 TARGETS_ARG=""
+HOUSEKEEPING=0
 # Index-aligned. NAMES is what the node is called on the hub; ADDRS is how we reach it. They
 # are kept apart on purpose: SSH goes to the Tailscale IP, which works whether or not MagicDNS
 # is enabled, while the hub still shows a readable hostname instead of 100.x.y.z.
@@ -175,12 +162,13 @@ while [ $# -gt 0 ]; do
                            add_host "$_h"
                        done < "$2"; shift 2 ;;
         --ssh-user)    SSH_USER="$2"; shift 2 ;;
-        --targets)     TARGETS_ARG="--targets $2"; shift 2 ;;
+        --targets)     TARGETS_ARG="$2"; shift 2 ;;
         --jobs)        JOBS="$2"; shift 2 ;;
         --limit)       LIMIT="$2"; shift 2 ;;
         --yes)         YES=1; shift ;;
         --purge-data)  PURGE_DATA=1; shift ;;
-        -h|--help)     sed -n '2,28p' "$0"; exit 0 ;;
+        --housekeeping) HOUSEKEEPING=1; shift ;;
+        -h|--help)     sed -n '2,16p' "$0"; exit 0 ;;
         -*)            die "unknown option: $1" ;;
         *)             add_host "$1"; shift ;;
     esac
@@ -197,10 +185,22 @@ if [ "$LIMIT" -gt 0 ] && [ "$LIMIT" -lt "${#NAMES[@]}" ]; then
     ADDRS=("${ADDRS[@]:0:$LIMIT}")
 fi
 
+if [ -z "$HUB_URL" ] && [ -r /etc/smokemon.env ]; then
+    ip="$(tailscale ip -4 2>/dev/null | head -1 || true)"
+    bind="$(sed -n 's/^SMOKEMON_HUB_BIND=//p' /etc/smokemon.env | head -1)"
+    port="$(sed -n 's/^SMOKEMON_HUB_PORT=//p' /etc/smokemon.env | head -1)"
+    if [ -n "$ip" ] && { [ "$ip" = "$bind" ] || [ "$bind" = "0.0.0.0" ]; }; then
+        HUB_URL="http://$ip:${port:-8765}/ingest"
+    fi
+fi
+[ -n "$HUB_URL" ] || die "provide --hub-url https://HUB/ingest (or SMOKEMON_HUB_URL)"
+HUB_API="${HUB_URL%/ingest}"
+[[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "--jobs must be positive"
+
 # Run from the hub and the secret is already on this box. Reading it beats retyping it: a
 # mistyped secret produces an install that looks entirely successful and then silently fails
 # to ship, which is only caught minutes later by the hub-side check at the end.
-if [ -z "$SECRET" ]; then
+if [ "$YES" -eq 1 ] && [ -z "$SECRET" ]; then
     if [ ! -e /etc/smokemon.env ]; then
         die "no secret and no /etc/smokemon.env.
   If this box is the hub, it was started by hand rather than installed. Install it properly:
@@ -229,19 +229,7 @@ scp_to() {  # scp_to LOCAL_FILE HOST REMOTE_PATH
     scp $SSH_OPTS -q "$1" "$target:$3"
 }
 
-# Runs FIRST, before the installer is even copied up -- not just tidy but load-bearing. A
-# disk-full node fails at the scp step (no space to write the file, before remote_script gets
-# a chance to run), which is exactly what happened on aspace-prod-70: a host running low on
-# root disk cannot be reprovisioned until something is freed, and no other step in this script
-# runs early enough to do that.
-#
-# Three things, all standard and reversible: journald logs beyond 3 days (systemd usually caps
-# this itself via SystemMaxUse=, but not every image sets it, and journals grow unbounded
-# otherwise); apt's downloaded .deb cache (redownloaded on demand, never needed once installed);
-# and DISABLED snap revisions -- snapd keeps the last few revisions of every package by default
-# for rollback, and on a fleet running dozens of snaps (core22, go, snapd itself, ...) that is
-# the single largest reclaimable chunk on disk. `snap list --all` marks the currently-active
-# revision; only the others are removed.
+# Only an operator-selected housekeeping pass may touch unrelated system data.
 housekeeping_cmd() {
     cat <<'HOUSEKEEPING'
 journalctl --vacuum-time=3d >/dev/null 2>&1 || true
@@ -254,59 +242,30 @@ fi
 HOUSEKEEPING
 }
 
-# Baked into the per-host heredoc below (unquoted, so $PURGE_LINE expands to its value at
-# construction time, not on the remote end) rather than an `if` in the remote script itself --
-# PURGE_DATA is one global flag for the whole run, so there is nothing to branch on remotely.
-PURGE_LINE=":"
-[ "$PURGE_DATA" = 1 ] && PURGE_LINE="rm -rf /var/lib/smokemon"
-
-# The remote teardown + verification, run under sudo bash. install.sh itself is scp'd up
-# separately and invoked by path -- embedding a few hundred lines of it inside a heredoc was
-# fragile to quote and added nothing an ordinary file copy does not already do better.
+# Send values quoted as data over SSH stdin. Never echo the key in dry-run output.
 remote_script() {
-    local node="$1"
-    cat <<REMOTE
+    local node="$1" key="<redacted>"
+    if [ "$YES" -eq 1 ]; then key="$SECRET"; fi
+    printf 'node=%q\nhub=%q\nsecret=%q\ntargets=%q\npurge=%q\n' \
+        "$node" "$HUB_URL" "$key" "$TARGETS_ARG" "$PURGE_DATA"
+    cat <<'REMOTE'
 set -euo pipefail
+trap 'rm -f /tmp/smokemon-install.sh' EXIT
+if [ -e /etc/systemd/system/smokemon-hub.service ] || [ -e /var/lib/smokemon/hub.db ]; then
+    echo "refusing to reprovision a hub as a node" >&2
+    exit 1
+fi
+if [ "$purge" = 1 ]; then
+    systemctl stop smokemon.service 2>/dev/null || true
+    rm -f /var/lib/smokemon/node.db{,-wal,-shm}
+fi
 
-echo "-- forcing everything smokemon off this box first"
-# Deliberately a purge rather than trusting the installer's own teardown. An install that
-# starts from a known-empty box has one outcome; an install layered onto whatever the previous
-# version left behind has as many outcomes as there are previous versions.
-systemctl stop 'smokemon*' 2>/dev/null || true
-for u in \$(systemctl list-unit-files --no-legend 'smokemon*' 2>/dev/null | awk '{print \$1}'); do
-    systemctl disable "\$u" 2>/dev/null || true
-done
-rm -f /etc/systemd/system/smokemon*.service /etc/systemd/system/smokemon*.timer
-rm -f /etc/systemd/system/*.wants/smokemon*
-systemctl daemon-reload
-# A unit deleted while failed leaves a "not-found failed" entry that shows up in list-units
-# forever and matches any health check grepping for failures.
-systemctl reset-failed 'smokemon*' 2>/dev/null || true
-# NOT a bare 'smokemon' pattern: pkill -f matches a process's FULL command line, and the shell
-# invoking THIS SCRIPT is itself "sudo mv ~/smokemon-install.sh ... && sudo bash -s" -- which
-# contains the string "smokemon" twice. A bare pattern self-matches that ancestor process,
-# killing the SSH session's own remote shell mid-script: the orphaned bash -s child (this
-# script) carries on and completes normally, so the install silently succeeds anyway, but the
-# torn-down SSH channel reports the run as failed (exit 255) to the caller. Confirmed live:
-# every host in a from-scratch fleet showed FAIL despite the hub recording a fresh heartbeat
-# for every one of them seconds later. Match only the actual daemon processes.
-pkill -f 'smokemon\.pyz|smokemon/collect|smokemon/ship|smokemon/hub' 2>/dev/null || true
-rm -rf /opt/smokemon /usr/local/lib/smokemon.pyz /usr/local/bin/smoke /usr/local/bin/smokeincidents
-rm -f /etc/profile.d/smokemon.sh
-# Old node databases. Nothing the previous schema wrote is readable by the current code, and
-# the set-aside copies occupy exactly the SD-card space this design exists to save. Guarded on
-# data/ rather than globbing rm -rf across every home: a coincidentally named ~/smokemon that
-# is not a smokemon data directory must survive this.
-for d in /root/smokemon /home/*/smokemon; do
-    [ -d "\$d/data" ] || continue
-    echo "   removing \$d"
-    rm -rf "\$d"
-done
-$PURGE_LINE
-
-echo "-- installing"
-bash /tmp/smokemon-install.sh --node "$node" --hub-url "$HUB_URL" --secret "$SECRET" $TARGETS_ARG
-rm -f /tmp/smokemon-install.sh
+args=()
+if ! grep -qs '^SMOKEMON_NODE=.' /etc/smokemon.env; then args+=(--node "$node"); fi
+if ! grep -qsE '^SMOKEMON_HUB_URLS?=.' /etc/smokemon.env; then args+=(--hub-url "$hub"); fi
+if ! grep -qsE '^SMOKEMON_HUB_SECRETS?=.' /etc/smokemon.env; then args+=(--secret-file /dev/stdin); fi
+if [ -n "$targets" ]; then args+=(--targets "$targets"); fi
+bash /tmp/smokemon-install.sh "${args[@]}" <<< "$secret"
 
 echo "-- verification"
 sleep 3
@@ -323,7 +282,7 @@ if journalctl -u smokemon --since "-60s" --no-pager 2>/dev/null | grep -qE "prob
     journalctl -u smokemon --since "-60s" --no-pager | grep -E "probe .* failed" | tail -5 | sed 's/^/     /'
     fail=1
 fi
-exit \$fail
+exit $fail
 REMOTE
 }
 
@@ -352,7 +311,8 @@ if [ "$YES" -ne 1 ]; then
     log ""
     summary
     log ""
-    log "For each host: housekeeping (journal/apt/snap cleanup), then scp $INSTALLER, then as root:"
+    if [ "$HOUSEKEEPING" = 1 ]; then log "Requested journal, apt and snap cleanup."; fi
+    log "For each host: scp $INSTALLER, then as root:"
     remote_script "<hostname>" | sed 's/^/    /' >&2
     exit 0
 fi
@@ -374,8 +334,10 @@ while [ "$i" -lt "${#NAMES[@]}" ]; do
         (
             name="${NAMES[$j]}"; addr="${ADDRS[$j]}"
             out=".fleet-logs/$name.log"
-            echo "-- housekeeping (logs, apt cache, disabled snap revisions)" >"$out"
-            housekeeping_cmd | ssh_to "$addr" "sudo bash -s" >>"$out" 2>&1 || true
+            : >"$out"
+            if [ "$HOUSEKEEPING" = 1 ]; then
+                housekeeping_cmd | ssh_to "$addr" "sudo bash -s" >>"$out" 2>&1 || true
+            fi
             # scp lands in the login user's home (root has no writable /tmp over scp with
             # BatchMode in some sshd configs, home always works); the remote script sudo-moves
             # it before running so it works whether that user is root or not.
@@ -418,5 +380,5 @@ print(" ".join(n["node"] for n in d.get("fleet", [])
     sleep 20
 done
 log "still missing after 7 min: ${missing[*]}"
-log "  check:  ssh HOST journalctl -u smokemon-shipper --since -10min"
+log "  check:  ssh HOST journalctl -u smokemon --since -10min"
 exit 1

@@ -7,6 +7,8 @@
   smoke digest          plain-english summary of the window
   smoke footprint       collector rows/day + ship bytes/day estimate
   smoke hub [HOST ...]  show or set where this node ships
+  smoke doctor          verify probes, coverage and delivery
+  smoke storage         DB capacity and retention diagnostics
 Common: --minutes/--hours/--since/--until --node --db."""
 
 import argparse
@@ -202,9 +204,14 @@ def _incidents(args) -> int:
 
     from . import hubapi, report
     _resolve_db(args)
+    if not 0 <= args.offset <= 1_000_000:
+        print("smoke incidents: --offset must be between 0 and 1000000", file=sys.stderr)
+        return 2
     q = f"/api/incidents?hours={args.hours}" + (f"&node={quote(args.node)}" if args.node else "")
+    if args.scope != "all" or args.offset:
+        q += f"&scope={args.scope}&offset={args.offset}"
     try:
-        feed = _hub_read(args, q, lambda c: hubapi.incidents_feed(c, args.hours, args.node))
+        feed = _hub_read(args, q, lambda c: hubapi.incidents_feed(c, args.hours, args.node, scope=args.scope, offset=args.offset))
     except Exception as e:  # noqa: BLE001 - one-shot: report and exit non-zero
         print(f"smoke incidents: {e}", file=sys.stderr)
         return 1
@@ -227,33 +234,9 @@ def _incident(args) -> int:
     if not inc or inc.get("error"):
         print(f"no incident with uid {args.uid}", file=sys.stderr)
         return 1
-    print(report.incident_detail_report(_reconcile_state(args, inc),
+    print(report.incident_detail_report(inc,
                                         color=report.use_color(disable=args.no_color)))
     return 0
-
-
-def _reconcile_state(args, inc: dict) -> dict:
-    """Apply the silent-node rule to a single incident.
-
-    hubapi.incidents_feed downgrades an open incident on a node we can no longer hear from to
-    `unknown`, but incident_detail returns the raw reduction and does not. Rendering that as
-    `ongoing` would have the detail view assert as fact the very thing the feed refuses to
-    guess about -- and the detail view is the one an operator reads before deciding whether to
-    drive to site."""
-    if inc.get("state") != "ongoing":
-        return inc
-    fleet = _fleet_data(_ns(args, heatmap=False))
-    live = {r["node"]: r.get("liveness") for r in fleet}
-    if live.get(inc["node"]) == "live":
-        return inc
-    return {**inc, "state": "unknown", "unknown_reason": "node silent"}
-
-
-def _ns(args, **over):
-    """A copy of `args` with fields overridden, so a handler can reuse another command's
-    data-fetch path without mutating the namespace argparse handed it."""
-    from types import SimpleNamespace
-    return SimpleNamespace(**{**vars(args), **over})
 
 
 def _fleet(args) -> int:
@@ -457,6 +440,8 @@ examples:
   smoke fleet                    every node at once (on the hub)
   smoke fleet --heatmap          node x hour incident density, last 7 days
   smoke footprint                collector footprint + ship estimate
+  smoke storage --tables         inspect database growth and reusable space
+  smoke doctor                   check local monitoring health
   smoke fleet --hub-url http://hub:8765    the fleet over HTTP, from any terminal
   smoke hub HUB-HOST             repoint this node to a new hub (writes the env file)
   smoke hub HUB-A HUB-B          fan out to several hubs (each gets a full copy)
@@ -465,10 +450,78 @@ colour: auto on a TTY; honours the NO_COLOR env var. full reference: INSTALL.md 
 """
 
 
+def _storage(args):
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    from . import query, storage
+
+    try:
+        if args.compact:
+            if args.check:
+                print("--check is read-only and cannot be paired with --compact", file=sys.stderr)
+                return 2
+            if not args.db or args.hub_url:
+                print("--compact requires an explicit offline --db PATH", file=sys.stderr)
+                return 2
+            data = storage.compact(args.db)
+        else:
+            _resolve_db(args)
+            if args.hub_url:
+                if args.tables or args.check:
+                    print("--tables and --check require a local database", file=sys.stderr)
+                    return 2
+                data = _http_get_json(args.hub_url, "/api/storage")
+            else:
+                with closing(query.open_ro(args.db)) as conn:
+                    data = storage.inspect_local(conn, check=args.check, tables=args.tables)
+        if args.json:
+            print(json.dumps(data))
+        else:
+            for field, value in data.items():
+                if field == "tables":
+                    print("Tables including indexes" if value is not None else "SQLite dbstat unavailable")
+                    for name, size in (value or {}).items():
+                        print(f"  {name:<30} {size / 1048576:>10.2f} MiB")
+                else:
+                    print(
+                        f"{field:<26} "
+                        + (
+                            f"{value / 1048576:.2f} MiB"
+                            if field.endswith("_bytes") and value is not None
+                            else str(value)
+                        )
+                    )
+        if data.get("read_error") or data.get("quick_check", "ok") != "ok":
+            return 1
+    except (ValueError, RuntimeError, OSError, sqlite3.Error) as e:
+        print(f"smoke storage: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(prog="smoke", description="smokemon viewer", epilog=_EXAMPLES,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        prog="smoke",
+        description="smokemon viewer",
+        epilog=_EXAMPLES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("doctor", help="verify monitoring coverage and optionally the hub heartbeat")
+    p.add_argument("--db")
+    p.add_argument("--node")
+    p.add_argument("--hub-url")
+    p = sub.add_parser("storage", help="inspect the DB, WAL, reusable pages and retention")
+    p.add_argument("--db")
+    p.add_argument("--hub-url")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--check", action="store_true", help="run SQLite quick_check on a local database read-only")
+    opts = p.add_mutually_exclusive_group()
+    opts.add_argument("--tables", action="store_true", help="scan table and index sizes locally")
+    opts.add_argument("--compact", action="store_true", help="reclaim free pages in an offline --db PATH")
 
     p = sub.add_parser("hub", help="show or set where this node ships (one hub, or several for fan-out)")
     p.add_argument("hosts", nargs="*",
@@ -491,6 +544,8 @@ def main() -> int:
     p.add_argument("--hub-url", help="read /api over HTTP instead of the DB (e.g. http://hub:8765)")
     p.add_argument("--hours", type=float, default=24.0)
     p.add_argument("--node", help="filter to one node")
+    p.add_argument("--scope", choices=("all","active","history"), default="all")
+    p.add_argument("--offset", type=int, default=0, help="skip rows in the selected scope (pages of 200)")
     p.add_argument("--no-color", action="store_true", help="plain text, no ANSI colour")
 
     p = sub.add_parser("incident", help="one incident in full, with its captured evidence")
@@ -516,7 +571,7 @@ def main() -> int:
     p.add_argument("--node", help="filter to one node (useful on a hub DB)")
     p.add_argument("--limit", type=int, default=8, help="number of top tables to show")
 
-    known = {"fleet", "hub", "status", "incidents", "incident", "digest", "footprint"}
+    known = {"doctor","storage","fleet", "hub", "status", "incidents", "incident", "digest", "footprint"}
     argv = sys.argv[1:]
     if argv and argv[0] in ("-h", "--help"):
         pass  # show the top-level help (subcommands + examples)
@@ -526,6 +581,11 @@ def main() -> int:
     from . import report
     report.ASCII = not report.unicode_ok()   # ascii glyph fallback on non-utf8 terminals
     cmd = args.cmd
+    if cmd == "doctor":
+        from . import doctor
+        return doctor.run(args.db,args.node,args.hub_url)
+    if cmd == "storage":
+        return _storage(args)
     if cmd == "hub":
         return _hub(args)
     if cmd == "fleet":

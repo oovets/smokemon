@@ -6,13 +6,14 @@ unless SMOKEMON_NOTIFY_KIND pins it.
 Payload construction is split from the network send so it can be unit-tested without
 a socket, and incidents are gated by severity so an all-clear window never alerts."""
 
+import fnmatch
 import json
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime
 
-from . import analyze, config, core, query
+from . import analyze, config, core, query, report, triage
 
 
 def detect_kind(url: str) -> str:
@@ -63,34 +64,40 @@ def send(title: str, body: str, url: str | None = None, kind: str | None = None,
 
 def summarize_incidents(incidents: list[dict], node: str | None = None,
                         min_severity: int | None = None) -> tuple[str | None, str | None]:
-    """(title, body) for incidents at/above min_severity, or (None, None) when none
-    qualify - the caller then sends nothing. Incidents are the reconstructed dicts from
-    query.load_incidents, whose severity is a word; the configured bar is numeric, so it is
-    compared through analyze.severity_rank."""
+    """Render a requested digest. Only an observed close can report recovery."""
     min_sev = config.NOTIFY_MIN_SEVERITY if min_severity is None else min_severity
-    q = [i for i in incidents if analyze.severity_rank(i.get("severity")) >= min_sev]
+    q = [i for i in incidents if analyze.severity_rank(i.get("severity")) >= min_sev
+         and not i.get("maintenance_until") and not i.get("acknowledged")
+         and not any(fnmatch.fnmatch(i["uid"], glob) for glob in config.ALERT_MUTE)]
     if not q:
         return None, None
-    name = node or config.NODE
-    worst = max(q, key=lambda i: analyze.severity_rank(i.get("severity")))
-    label = f"{worst['signal']} {worst['entity']}" if worst.get("entity") else worst["signal"]
-    title = f"smokemon {name}: {label} (+{len(q) - 1} more)" if len(q) > 1 \
-        else f"smokemon {name}: {label}"
+    q.sort(key=lambda i: (i["state"] != "closed", analyze.severity_rank(i.get("severity")),
+                          i["opened_ts"]), reverse=True)
+    worst = q[0]
+    name = report.node_label(node or worst.get("node") or config.NODE, worst)
+    title = f"smokemon {name} · {report.incident_label(worst)}"
+    if len(q) > 1:
+        title += f" (+{len(q) - 1} more)"
     lines = []
-    for i in sorted(q, key=lambda i: (analyze.severity_rank(i.get("severity")),
-                                      i["duration_s"] or 0.0), reverse=True)[:20]:
-        hhmm = datetime.fromtimestamp(i["opened_ts"]).strftime("%H:%M")
-        sig = f"{i['signal']} {i['entity']}" if i.get("entity") else i["signal"]
-        state = "ongoing" if i["state"] == "ongoing" else f"{i['duration_s'] or 0:.0f}s"
-        lines.append(f"[{hhmm}] {i['severity']} {sig}: {state}")
+    for i in q[:20]:
+        stamp = datetime.fromtimestamp(i["opened_ts"]).strftime("%m-%d %H:%M")
+        state = report.unknown_text(i) if i["state"] == "unknown" else i["state"]
+        if state == "closed" and i.get("duration_s") is not None:
+            state += f" {analyze._dur(i['duration_s'])}"
+        lines.append(f"[{stamp}] {i['severity']} {report.incident_label(i)} · {state}{report.peak_text(i)}"
+                     f" · {report.incident_link(i['uid'])}")
     return title, "\n".join(lines)
 
 
 def alert_from_db(conn, since, until, node=None, min_severity=None, url=None) -> int:
     """Read the incidents in [since, until] and fire one summary alert if any clear the
     severity bar. Returns the number of incidents alerted on (0 = nothing sent)."""
-    incidents = query.load_incidents(conn, since, until, node)
-    title, body = summarize_incidents(incidents, node, min_severity)
+    name, info, incidents = report.node_window(conn, since, until, node)
+    if name is None or info.get("maintenance_until"):
+        return 0
+    if triage.enabled(conn):
+        incidents = [i for i in incidents if not triage.acknowledged(conn, i["uid"])]
+    title, body = summarize_incidents(incidents, name, min_severity)
     if not title:
         return 0
     sent = send(title, body, url)

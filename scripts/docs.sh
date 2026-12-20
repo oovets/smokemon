@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 mkdir -p docs
 cp README.md docs/index.md
-for f in QUICKSTART.md INSTALL.md CHANGELOG.md CONTRIBUTING.md SECURITY.md; do
+for f in INSTALL.md CONTRIBUTING.md SECURITY.md; do
     [ -f "$f" ] && cp "$f" "docs/$f"
 done
 # the package + probes deep-dives live next to the code (smokemon/); stage them as top-level
@@ -19,31 +19,23 @@ done
 # links). README.md is the site home, so it becomes index.md; files that are not staged into
 # docs/ (LICENSE, pyproject.toml) point at the GitHub blob instead. Keeps `mkdocs build
 # --strict` clean - any remaining "link not found" warning is then a real broken link.
-blob="https://github.com/oovets/smokemon/blob/main"
-for f in docs/*.md; do
-    sed -i \
-        -e 's#](README\.md#](index.md#g' \
-        -e 's#](smokemon/probes/README\.md)#](probes.md)#g' \
-        -e 's#](smokemon/README\.md)#](package.md)#g' \
-        -e 's#](\.\./README\.md)#](index.md)#g' \
-        -e 's#](\.\./INSTALL\.md)#](INSTALL.md)#g' \
-        -e 's#](probes/README\.md)#](probes.md)#g' \
-        -e 's#](\(\.\./\)*docs/detector-spec\.md)#](detector-spec.md)#g' \
-        -e 's#](\(\.\./\)*docs/adr/#](adr/#g' \
-        -e "s#](pyproject\.toml)#](${blob}/pyproject.toml)#g" \
-        -e "s#](LICENSE)#](${blob}/LICENSE)#g" \
-        "$f"
-done
-
-# SITE BUILD ONLY (the root .md stay clean on GitHub). One python pass does two things:
-#   1. GitHub alert blockquotes ( > [!WARNING] ... ) -> Material admonitions ( !!! warning ),
-#      so the same callout renders natively on GitHub AND as a styled admonition on the site.
-#   2. Bare ``` fences get a Pygments lexer chosen by content: a leading `$ ` -> console (prompt
-#      colouring), a shell-command block -> bash, and ASCII reference panels / aligned tables ->
-#      text (left flat so highlighting never mangles the box art). Already-tagged fences
-#      (```bash / ```diff / ```console ...) are copied through untouched.
+# Restrict transformations to generated pages. Source files already in docs/
+# must survive a local preview byte-for-byte, including on macOS.
 python3 - <<'PY'
-import glob, re
+import re
+from pathlib import Path
+
+blob = "https://github.com/oovets/smokemon/blob/main"
+links = {
+    "README.md": "index.md",
+    "smokemon/probes/README.md": "probes.md",
+    "smokemon/README.md": "package.md",
+    "../README.md": "index.md",
+    "../INSTALL.md": "INSTALL.md",
+    "probes/README.md": "probes.md",
+    "pyproject.toml": f"{blob}/pyproject.toml",
+    "LICENSE": f"{blob}/LICENSE",
+}
 
 SHELL = {"curl", "sudo", "git", "python", "python3", "pip", "brew", "cp", "sed", "awk", "for",
          "while", "ssh", "systemctl", "ss", "getcap", "mkdir", "tee", "alias",
@@ -70,8 +62,15 @@ def choose(block):
     return "bash" if re.split(r"\s+", first)[0] in SHELL else "text"
 
 
-for path in glob.glob("docs/*.md"):
-    lines = open(path, encoding="utf-8").read().split("\n")
+for name in ("index", "INSTALL", "CONTRIBUTING", "SECURITY", "package", "probes"):
+    path = Path("docs", name + ".md")
+    if not path.exists():
+        continue
+    text = path.read_text(encoding="utf-8")
+    for old, new in links.items():
+        text = text.replace(f"]({old})", f"]({new})")
+    text = re.sub(r"\]\((?:\.\./)*docs/", "](", text)
+    lines = text.split("\n")
     out, i, n = [], 0, len(lines)
     while i < n:
         line = lines[i]
@@ -101,7 +100,7 @@ for path in glob.glob("docs/*.md"):
             continue
         out.append(line)
         i += 1
-    open(path, "w", encoding="utf-8").write("\n".join(out))
+    path.write_text("\n".join(out), encoding="utf-8")
 PY
 
 # Stamp the latest commit date + short SHA onto the rendered home page so the site shows

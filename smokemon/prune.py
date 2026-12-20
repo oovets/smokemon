@@ -59,14 +59,32 @@ def prune(conn: sqlite3.Connection, now: float | None = None,
     cutoff = now - retention_days * 86400.0
     deleted: dict[str, int] = {}
 
-    for t in schema.STD_TABLES:
+    has_current = _has_table(conn, "smoke_current")
+    for t in sorted(schema.STD_TABLES, key=lambda name: name == "incidents"):
         if not _has_table(conn, t):
             continue
-        if require_shipped:
-            safe_id = _shipped_last(conn, t, dests)
-            cur = conn.execute(f"DELETE FROM {t} WHERE ts < ? AND id <= ?", (cutoff, safe_id))
-        else:
-            cur = conn.execute(f"DELETE FROM {t} WHERE ts < ?", (cutoff,))
+        conditions = ["ts < ?"]
+        args = [cutoff]
+        # Excluded tables are deliberately local-only. Waiting for an acknowledgment they
+        # can never get would make opting out of shipping logs fill the disk instead.
+        if require_shipped and t not in config.SHIP_EXCLUDE:
+            conditions.append("id <= ?")
+            args.append(_shipped_last(conn, t, dests))
+        if has_current and "uid" in schema.columns(t):
+            # A stale signal can resume using the same UID, even after weeks offline.
+            # Keep its evidence along with open and recently ended incidents.
+            conditions.append(f"NOT EXISTS (SELECT 1 FROM smoke_current c WHERE c.node={t}.node "
+                              f"AND c.uid={t}.uid AND (c.state IN ('ongoing','unknown') OR c.last_ts>=?))")
+            args.append(cutoff)
+            if t == "incidents":
+                # Samples may still be queued even if the transitions already shipped.
+                conditions.append("NOT EXISTS (SELECT 1 FROM incident_samples s "
+                                  "WHERE s.uid=incidents.uid AND s.node=incidents.node)")
+                # A clock step can date an open later than its close.
+                conditions.append("NOT EXISTS (SELECT 1 FROM incidents i WHERE i.uid=incidents.uid "
+                                  "AND i.node=incidents.node AND i.ts>=?)")
+                args.append(cutoff)
+        cur = conn.execute(f"DELETE FROM {t} WHERE {' AND '.join(conditions)}", args)
         if cur.rowcount and cur.rowcount > 0:
             deleted[t] = cur.rowcount
 

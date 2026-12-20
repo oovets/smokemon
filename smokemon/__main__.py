@@ -2,7 +2,8 @@
 
     smokemon.pyz              -> the CLI (smoke)
     smokemon.pyz collect      -> the node daemon
-    smokemon.pyz hub          -> the hub
+    smokemon.pyz serve        -> the hub
+    smokemon.pyz cli hub      -> inspect this node's hub configuration
     smokemon.pyz ship         -> one manual drain
     smokemon.pyz prune        -> one manual retention sweep
 
@@ -18,8 +19,10 @@ install keeps working.
 import sys
 
 _DAEMONS = {
+    "invite": ("smokemon.enroll", "main"),
     "collect": ("smokemon.collect", "main"),
-    "hub": ("smokemon.hub", "main"),
+    "openwrt": ("smokemon.openwrt", "main"),
+    "serve": ("smokemon.hub", "main"),
     "ship": ("smokemon.ship", "main"),
     "prune": ("smokemon.prune", "main"),
     "notify": ("smokemon.notify", "main"),
@@ -28,6 +31,10 @@ _DAEMONS = {
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    # Keep old systemd units working when upgrading just the archive. The installed
+    # smoke wrapper selects "cli" explicitly, including for a bare "smoke hub".
+    if argv == ["hub"]:
+        argv = ["serve"]
     if argv and argv[0] in _DAEMONS:
         mod_name, fn = _DAEMONS[argv[0]]
         # Imported lazily: the CLI should not pay for the hub's http.server, and the collector
@@ -36,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.argv = [f"smokemon {argv[0]}", *argv[1:]]
         return getattr(mod, fn)()
     from smokemon.cli import main as cli_main
+    sys.argv = ["smoke", *(argv[1:] if argv[:1] == ["cli"] else argv)]
     return cli_main()
 
 

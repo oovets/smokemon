@@ -8,6 +8,7 @@ Type=simple
 User=__USER__
 EnvironmentFile=-__ENV_FILE__
 ExecStart=__PYTHON__ __AGENT__ collect
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
 # The agent must never be the reason a box is slow. It yields to everything else and its own

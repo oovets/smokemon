@@ -86,6 +86,9 @@ def cli_path(env_var: str, name: str) -> str:
 
 
 NODE = os.environ.get("SMOKEMON_NODE") or socket.gethostname()
+SITE = os.environ.get("SMOKEMON_SITE", "").strip()[:80]
+APP_CHECKS_FILE = os.environ.get("SMOKEMON_APP_CHECKS_FILE", "")
+APP_INTERVAL = max(5.0, _f("SMOKEMON_APP_INTERVAL", "30"))
 DB_PATH = os.environ.get("SMOKEMON_DB", os.path.join(HOME, "smokemon", "data", "smokemon.db"))
 HUB_DB = os.environ.get("SMOKEMON_HUB_DB", os.path.join(HOME, "smokemon", "data", "smokemon-hub.db"))
 # Node config file install.sh writes (KEY=value lines; read by the systemd shipper). Used by
@@ -100,6 +103,9 @@ def default_gateway() -> str | None:
     ping its own first hop without hardcoding a per-site LAN address. Returns None if it can't
     be determined. Memoized: this is read at import time and the route does not change often
     enough to be worth re-reading on every call."""
+    explicit = os.environ.get("SMOKEMON_GATEWAY", "").strip()
+    if explicit:
+        return explicit
     if _gateway_cache:
         return _gateway_cache[0]
     gw = None
@@ -133,10 +139,18 @@ def _resolve_targets(raw: list[str]) -> list[str]:
 
 # ping + net (fast loop). Default pings 1.1.1.1 + this node's own gateway (auto-detected), so a
 # fresh install needs no per-site address. Set SMOKEMON_TARGETS to override; 'gw' = the gateway.
-TARGETS = _resolve_targets(_list("SMOKEMON_TARGETS", "1.1.1.1,gw"))
+TARGET_SPECS = _list("SMOKEMON_TARGETS", "1.1.1.1,gw")
+TARGETS = _resolve_targets(TARGET_SPECS)
+TARGETS_DEFAULT = tuple(TARGETS)
 PING_INTERVAL = _f("SMOKEMON_INTERVAL", "10")
 PING_COUNT = _i("SMOKEMON_COUNT", "20")
 PING_PERIOD = _i("SMOKEMON_PERIOD", "50")
+# The send cadence is independent of the last acceptable reply. fping's
+# implicit timeout in -C mode would otherwise track the send period.
+PING_TIMEOUT_MS = _i("SMOKEMON_PING_TIMEOUT_MS", "500")
+PING_LATE_MS = _i("SMOKEMON_PING_LATE_MS", "50")
+if not 0 < PING_LATE_MS < PING_TIMEOUT_MS:
+    raise ValueError("Require 0 < SMOKEMON_PING_LATE_MS < SMOKEMON_PING_TIMEOUT_MS")
 
 # wifi (slow loop)
 PROBE_INTERVAL = _f("SMOKEMON_PROBE_INTERVAL", "60")
@@ -224,7 +238,7 @@ NOTIFY_MIN_SEVERITY = _i("SMOKEMON_NOTIFY_MIN_SEVERITY", "2")
 # and newly-resolved ones to SMOKEMON_NOTIFY_URL via notify.py. Detection is NOT repeated here:
 # the node already did debounce, hysteresis, cooldown and dedup, and re-deciding hub-side would
 # be a second, disagreeing opinion. This adds only delivery (flap-suppression / mute /
-# re-notify cooldown). No-op unless NOTIFY_URL is set. Paging bar is NOTIFY_MIN_SEVERITY (1-3).
+# re-notify cooldown). No-op unless NOTIFY_URL is set. Paging bar is NOTIFY_MIN_SEVERITY (1-4).
 ALERT_EVAL_INTERVAL = _f("SMOKEMON_ALERT_EVAL_INTERVAL", "60")  # seconds between passes
 ALERT_RENOTIFY_S = _f("SMOKEMON_ALERT_RENOTIFY_S", "1800")      # re-page a still-firing alert after this
 ALERT_NOTIFY_RESOLVED = os.environ.get("SMOKEMON_ALERT_NOTIFY_RESOLVED", "1") != "0"
@@ -299,6 +313,13 @@ HUB_MAX_BODY = _i("SMOKEMON_HUB_MAX_BODY", str(64 * 1024 * 1024))
 # reruns services - so every dashboard poll, tab, reload and user paid full cost. Serving a value
 # up to this many seconds old makes repeat/concurrent loads instant. 0 disables the cache.
 HUB_CACHE_TTL_S = _f("SMOKEMON_HUB_CACHE_TTL_S", "20")
+# Preserve existing installations until their operator chooses a retention period.
+HUB_RETENTION_DAYS = max(0.0, _f("SMOKEMON_HUB_RETENTION_DAYS", "0"))
+HUB_PRUNE_BATCH = max(1, min(10000, _i("SMOKEMON_HUB_PRUNE_BATCH", "1000")))
+HUB_PRUNE_INTERVAL = max(5.0, _f("SMOKEMON_HUB_PRUNE_INTERVAL", "60"))
+PUBLIC_URL = os.environ.get("SMOKEMON_PUBLIC_URL", "").strip().rstrip("/")
+ENROLL_ARCHIVE = os.environ.get("SMOKEMON_ENROLL_ARCHIVE", "").strip()
+OPERATOR_TOKEN = os.environ.get("SMOKEMON_OPERATOR_TOKEN", "")
 
 # Retention / pruning of the node DB (run `python -m smokemon.prune`, e.g. from a daily timer).
 # Rows older than RETENTION_DAYS are deleted, but only once they have been shipped (id <=

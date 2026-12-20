@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure what a healthy node actually writes to disk.
+"""Measure local writes from detection, baseline flushes and heartbeats.
 
 The whole justification for incident-centric storage is a write budget, and the numbers in the
 README were estimates. This measures them instead.
@@ -9,14 +9,14 @@ Two measurements are taken:
   * **Physical bytes**, from /proc/self/io `write_bytes` -- the kernel's count of bytes sent to
     the storage layer, which is what wears an SD card. This is ground truth, and it is only
     available on Linux, which is where the fleet runs.
-  * **Appended bytes**, the summed positive growth of the database and its WAL. Portable, and a
-    good proxy in WAL mode because the WAL is append-only. Reported everywhere so the script is
-    still useful on a dev machine.
+  * **Appended bytes**, summed positive growth of the database and WAL. This undercounts
+    reused pages and WAL space. It is not a measurement of physical card writes.
 
 The gap between the two is write amplification: SQLite commits whole pages and appends a commit
 frame per transaction, so a 180-byte heartbeat row does not cost 180 bytes.
 
     python3 scripts/bench_write_budget.py --hours 24
+    python3 scripts/bench_write_budget.py --hours 24 --continuous-loss
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from smokemon import baseline, core, detect, heartbeat, incidents, schema, signals  # noqa: E402
+from smokemon import baseline, config, core, detect, heartbeat, incidents, schema, signals  # noqa: E402
 
 
 def _proc_write_bytes() -> int | None:
@@ -68,7 +68,10 @@ class Meter:
         pdb, pwal = self._prev
         self.appended += max(0, db - pdb) + max(0, wal - pwal)
         self._prev = (db, wal)
-        self.commits += 1
+
+    def trace(self, statement: str) -> None:
+        if statement.strip().upper() == "COMMIT":
+            self.commits += 1
 
     def physical(self) -> int | None:
         io1 = _proc_write_bytes()
@@ -76,12 +79,11 @@ class Meter:
 
 
 def run(hours: float, ping_interval: float, host_interval: float,
-        hb_interval: float, incidents_per_day: float) -> dict:
+        hb_interval: float, incidents_per_day: float, continuous_loss: bool = False) -> dict:
     """Simulate a node's steady state and measure what reaches disk.
 
-    Samples are fed through the real detector and the real persistence path, so this measures
-    the shipping code rather than a model of it. Incidents are injected at a configurable rate
-    because they are the variable part of the budget -- the heartbeat is the fixed part."""
+    One synthetic ping.loss plus three host signals. No real probes, shipping
+    or pruning run. Count actual SQLite commits, not detector callbacks."""
     signals.reset(); baseline.reset(); detect.reset()
     tmp = tempfile.mkdtemp()
     path = os.path.join(tmp, "node.db")
@@ -94,25 +96,29 @@ def run(hours: float, ping_interval: float, host_interval: float,
         conn.commit()
 
         m = Meter(path)
+        conn.set_trace_callback(m.trace)
+        baseline.load(conn)
         t0 = time.time()
         total_s = hours * 3600
         # Deterministic incident placement: no RNG, so two runs of the same config are
         # comparable and a regression in the write budget is unambiguous.
-        n_incidents = max(0, int(incidents_per_day * hours / 24))
+        n_incidents = 1 if continuous_loss else max(0, int(incidents_per_day * hours / 24))
         every = total_s / (n_incidents + 1)
         wall = mono = 0.0
         next_hb = hb_interval
         next_host = host_interval
+        next_sweep = config.PROBE_INTERVAL
+        next_flush = config.BASELINE_FLUSH_S
         next_inc = every
         bad_until = -1.0
 
         while wall < total_s:
             wall += ping_interval
             mono += ping_interval
-            if n_incidents and wall >= next_inc:
+            if n_incidents and next_inc < total_s and wall >= next_inc:
                 bad_until = wall + 180.0        # a three-minute incident
                 next_inc += every
-            loss = 55.0 if wall < bad_until else 0.0
+            loss = 100.0 if continuous_loss else 55.0 if wall < bad_until else 0.0
             acts = detect.evaluate("ping.loss", "1.1.1.1", loss, t0 + wall, mono)
             if incidents.apply(conn, acts):
                 m.sample()
@@ -126,6 +132,14 @@ def run(hours: float, ping_interval: float, host_interval: float,
                 next_hb += hb_interval
                 heartbeat.collect(conn)
                 m.sample()
+            if wall >= next_sweep:
+                next_sweep += config.PROBE_INTERVAL
+                if incidents.apply(conn, detect.sweep(mono, t0 + wall)):
+                    m.sample()
+            if wall >= next_flush:
+                next_flush += config.BASELINE_FLUSH_S
+                if baseline.maybe_flush(conn, t0 + wall):
+                    m.sample()
 
         baseline.maybe_flush(conn, t0 + wall, force=True)
         m.sample()
@@ -153,15 +167,17 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--hours", type=float, default=24.0)
     ap.add_argument("--incidents-per-day", type=float, default=2.0)
+    ap.add_argument("--continuous-loss", action="store_true", help="hold ping.loss at 100%% throughout")
     ap.add_argument("--heartbeat", type=float, default=300.0)
     args = ap.parse_args()
 
     r = run(args.hours, ping_interval=10.0, host_interval=30.0,
-            hb_interval=args.heartbeat, incidents_per_day=args.incidents_per_day)
+            hb_interval=args.heartbeat, incidents_per_day=args.incidents_per_day,
+            continuous_loss=args.continuous_loss)
     per_day = 24.0 / r["hours"]
 
     print(f"simulated {r['hours']:g} h at 10 s ping / 30 s host / {args.heartbeat:g} s heartbeat,"
-          f" {r['incidents']} incident(s)\n")
+          f" {r['incidents']} incident(s){' (continuous loss)' if args.continuous_loss else ''}\n")
     print(f"  commits            {r['commits']:>10,}   ({r['commits'] * per_day:,.0f}/day)")
     print(f"  appended (db+wal)  {_mb(r['appended']):>10}   ({_mb(r['appended'] * per_day)}/day)")
     print(f"  physical writes    {_mb(r['physical']):>10}   "
