@@ -55,7 +55,11 @@ export function readings(i) {
 
 /** The saved-measurement plot with alarm periods shaded, its legend and a caption. */
 export function plot(i, points, periods) {
-  const values = [i.threshold, i.baseline, ...points.map(p => p.value)].filter(Number.isFinite);
+  // Typical range: the node's learned baseline plus or minus its robust spread (MAD), as the
+  // detector saw it when the incident opened.
+  const band = Number.isFinite(i.baseline) && Number.isFinite(i.baseline_mad) && i.baseline_mad > 0 ?
+    [i.baseline - i.baseline_mad, i.baseline + i.baseline_mad] : null;
+  const values = [i.threshold, i.baseline, ...(band || []), ...points.map(p => p.value)].filter(Number.isFinite);
   const pct = i.unit === "%" && values.every(v => v >= 0 && v <= 100);
   const lo = pct || !values.length ? 0 : Math.min(...values);
   let hi = Math.max(...values, lo);
@@ -70,27 +74,29 @@ export function plot(i, points, periods) {
     {hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
   const ticks = t0 === t1 ? [.5] : t1 - t0 > 86400 ? [0, .5, 1] : [0, .25, .5, .75, 1];
   const colours = {pre: "#56524a", during: "#e8461e", post: "#2f7d57"};
-  const guide = (v, colour, dash) => Number.isFinite(v) ?
-    html`<line x1="0" x2="100%" y1=${y(v)} y2=${y(v)} stroke=${colour} stroke-dasharray=${dash} />` : null;
+  const guide = (v, colour, dash, kind) => Number.isFinite(v) ?
+    html`<line class=${kind} x1="0" x2="100%" y1=${y(v)} y2=${y(v)} stroke=${colour} stroke-dasharray=${dash} />` : null;
   const dayChange = new Date(t0 * 1000).toDateString() !== new Date(t1 * 1000).toDateString();
   return html`<div class="plot">
     <svg id="win" role="img" aria-label="Retained measurements at local times with shaded alarm periods">
-      ${periods.ranges.map(([a, b]) => html`<rect x=${x(a)} y="7" width=${(t0 === t1 ? 0 : 100 * (b - a) / (t1 - t0)) + "%"} height="134" fill="#e8461e" fill-opacity=".1"><title>Alarm open · ${exactTime(a)} – ${exactTime(b)} · ${elapsed(b - a)}</title></rect>`)}
-      ${[hi, (hi + lo) / 2, lo].map(v => html`<line x2="100%" y1=${y(v)} y2=${y(v)} stroke="#d6d0c2" /><text x="-8" y=${y(v) + 4} text-anchor="end">${num(v)}</text>`)}
+      ${band ? html`<rect class="band" x="0" width="100%" y=${y(Math.min(hi, band[1]))} height=${Math.max(1, y(Math.max(lo, band[0])) - y(Math.min(hi, band[1])))} fill="#2f7d57" fill-opacity=".14"><title>Typical range for this node · ${value(band[0], i.unit)} – ${value(band[1], i.unit)}</title></rect>` : null}
+      ${periods.ranges.map(([a, b]) => html`<rect class="alarm" x=${x(a)} y="7" width=${(t0 === t1 ? 0 : 100 * (b - a) / (t1 - t0)) + "%"} height="134" fill="#e8461e" fill-opacity=".1"><title>Alarm open · ${exactTime(a)} – ${exactTime(b)} · ${elapsed(b - a)}</title></rect>`)}
+      ${[hi, (hi + lo) / 2, lo].map(v => html`<line class="gridline" x2="100%" y1=${y(v)} y2=${y(v)} stroke="#d6d0c2" /><text x="-8" y=${y(v) + 4} text-anchor="end">${num(v)}</text>`)}
       ${ticks.map(f => {
         const ts = t0 + (t1 - t0) * f;
         const label = t1 - t0 > 86400 ? clock(ts) : stamp(ts);
         const minor = f === .25 || f === .75 || (f === .5 && t1 - t0 > 86400);
         return html`<text class=${minor ? "minor" : ""} x=${x(ts)} y="162" text-anchor=${f === 0 ? "start" : f === 1 ? "end" : "middle"}>${label}</text>`;
       })}
-      ${guide(i.baseline, "#56524a", "2 4")}${guide(i.threshold, "#c08a00", "5 4")}
-      ${points.map(p => html`<circle cx=${x(p.ts)} cy=${y(p.value)} r=${p.transition ? 4.7 : 3.4} fill=${colours[p.phase] || "#56524a"}><title>${exactTime(p.ts)} · ${value(p.value, i.unit)} · ${p.transition || p.phase}</title></circle>`)}
+      ${guide(i.baseline, "#56524a", "2 4", "baseline")}${guide(i.threshold, "#c08a00", "5 4", "trigger")}
+      ${points.map(p => html`<circle class=${p.phase || "pre"} cx=${x(p.ts)} cy=${y(p.value)} r=${p.transition ? 4.7 : 3.4} fill=${colours[p.phase] || "#56524a"}><title>${exactTime(p.ts)} · ${value(p.value, i.unit)} · ${p.transition || p.phase}</title></circle>`)}
     </svg></div>
     <div class="legend">
-      <span><i style="background:#56524a"></i>Before</span><span><i style="background:#e8461e"></i>During</span>
-      <span><i style="background:#2f7d57"></i>Recovery</span><span><i style="background:#f7ddd3;height:9px"></i>Alarm open</span>
-      ${i.threshold != null ? html`<span><i style="height:0;border-top:2px dashed #c08a00"></i>Trigger</span>` : null}
-      ${i.baseline != null ? html`<span><i style="height:0;border-top:2px dotted #56524a"></i>Baseline</span>` : null}</div>
+      <span><i class="sw-pre"></i>Before</span><span><i class="sw-during"></i>During</span>
+      <span><i class="sw-post"></i>Recovery</span><span><i class="sw-alarm"></i>Alarm open</span>
+      ${i.threshold != null ? html`<span><i class="sw-trigger"></i>Trigger</span>` : null}
+      ${i.baseline != null ? html`<span><i class="sw-baseline"></i>Baseline</span>` : null}
+      ${band ? html`<span><i class="sw-band"></i>Typical range ${value(band[0], i.unit)} – ${value(band[1], i.unit)}</span>` : null}</div>
     <p class="muted">${dayChange ? exactTime(t0) + " – " + exactTime(t1) + " · " : ""}${points.length ?
       "Dots show saved readings only. Gaps have no saved readings." : "No readings were retained for this incident."}</p>`;
 }

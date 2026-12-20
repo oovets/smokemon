@@ -113,6 +113,7 @@ def check(page, base):
         ("health", "#storage .stat"),
         ("density", "#density tr"),
         ("logs", "#logs .empty"),
+        ("alerts", "#alerts .destination"),
         ("fleet", "#fleet-full .node"),
         ("overview", "#issues .case"),
     ]:

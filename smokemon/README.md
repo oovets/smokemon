@@ -131,6 +131,16 @@ on a dark instrument readout and measurements on graph paper. Colours and type
 are CSS custom properties at the top of `dashboard.css`. The fonts (Archivo,
 IBM Plex Sans and Mono, all OFL) are self-hosted in `static/fonts/` by
 `scripts/vendor-fonts.sh`, so the page needs no internet access.
+A dark variant follows the system setting; the header toggle (auto, light,
+dark) overrides it per browser.
+
+Beyond the tabs: the header chip summarises whether the hub's view can be
+trusted (`trust.mjs`), `/` or Ctrl/⌘K opens a command palette and `?` lists
+the keyboard shortcuts (`palette.mjs`), problems and incidents can be copied
+as a link, Markdown or text (`share.mjs`), a node's page adds its inventory and
+governor reductions (`node.mjs`), and the Alerts tab reads `GET /api/alerts`
+(`alerts.mjs`), which reports the notification destination by kind and host
+only, never the full URL.
 
 For a first investigation, start with `smoke doctor`, then use
 `smoke incidents --scope active` and `smoke incident UID`.

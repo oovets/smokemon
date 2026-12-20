@@ -1,10 +1,12 @@
 // @ts-check
-// Dashboard shell: routing, the refresh loop, the header, the tabs and the incident dialog.
+// Dashboard shell: routing, the refresh loop, the header, the tabs, the incident dialog, the
+// command palette and keyboard shortcuts.
 //
 // State lives in one plain object, S. Loaders fill it, paint() renders the whole page from it,
 // and Preact's diff keeps DOM state the operator owns (scroll positions, open <details>, text
 // being typed) across the periodic refresh.
 import { ActionForm, actionState } from "./actions.mjs";
+import { AlertsSection } from "./alerts.mjs";
 import { get } from "./api.mjs";
 import { DensitySection } from "./density.mjs";
 import { FleetView } from "./fleet.mjs";
@@ -16,21 +18,48 @@ import { IncidentsSection } from "./incidents.mjs";
 import { InviteDialog, invite } from "./invite.mjs";
 import { LogsSection } from "./logs.mjs";
 import { OverviewSection } from "./overview.mjs";
+import { Palette, ShortcutSheet } from "./palette.mjs";
+import { ShareButtons, copyText, incidentSummary, permalink } from "./share.mjs";
 import { TrendsSection } from "./trends.mjs";
+import { hubTrust } from "./trust.mjs";
 import { tag } from "./ui.mjs";
 
 const VIEWS = [["overview", "Overview"], ["incidents", "Incidents"], ["fleet", "Sites & nodes"],
-  ["history", "History"], ["trends", "Trends"], ["density", "Density"], ["logs", "Events"], ["health", "Monitoring"]];
+  ["history", "History"], ["trends", "Trends"], ["density", "Density"], ["logs", "Events"],
+  ["alerts", "Alerts"], ["health", "Hub trust"]];
+// Second key after "g" for each tab.
+const GOTO = {o: "overview", i: "incidents", n: "fleet", h: "history", t: "trends", d: "density",
+  e: "logs", a: "alerts", u: "health"};
 const PAGE_SIZE = 50;
+
+// Colour theme: "auto" follows the system; the choice is kept per browser.
+const THEMES = ["auto", "light", "dark"];
+function storedTheme() {
+  try { const t = localStorage.getItem("smokemon-theme"); return THEMES.includes(t) ? t : "auto"; } catch { return "auto"; }
+}
+function applyTheme(theme) {
+  if (theme === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+}
 
 const S = {
   overview: /** @type {any} */ (null), fleet: /** @type {any[]} */ ([]),
   view: "overview", node: "", modalUID: "", parentHash: "#overview", offset: 0,
   version: 0, refreshing: false, failure: "", incidentWarning: "",
   filter: "", histHours: "24", trendNode: "", trendHours: "168",
-  table: /** @type {any} */ (null), trends: /** @type {any} */ (null), density: null, logs: null, health: null,
+  table: /** @type {any} */ (null), trends: /** @type {any} */ (null), density: null, logs: null,
+  health: /** @type {any} */ (null), alerts: /** @type {any} */ (null), nodeInfo: /** @type {any} */ (null),
   incident: /** @type {any} */ (null),
+  palette: false, help: false, theme: storedTheme(),
 };
+applyTheme(S.theme);
+
+function nextTheme() {
+  S.theme = THEMES[(THEMES.indexOf(S.theme) + 1) % THEMES.length];
+  try { localStorage.setItem("smokemon-theme", S.theme); } catch { /* private mode: this page only */ }
+  applyTheme(S.theme);
+  paint();
+}
 
 /* ---------- loaders: each fills one slot of S for the current view ---------- */
 
@@ -44,6 +73,14 @@ async function loadTable(history, id) {
     incidents: data.incidents.map(i => ({...i, lasted_s: alarmPeriods(i, data.until).active}))};
 }
 
+async function loadNodeInfo(id) {
+  const node = S.node;
+  const [inventory, logs] = await Promise.all([get("/api/inventory"),
+    get("/api/logs?" + new URLSearchParams({node, hours: "168", severity: "all"}))]);
+  if (id !== S.version || node !== S.node) return;
+  S.nodeInfo = {node, facts: inventory.nodes?.[node] || {}, events: logs.events};
+}
+
 async function loadTrends(id) {
   const target = S.node || S.trendNode || S.fleet[0]?.node;
   if (!target || !S.fleet.some(n => n.node === target)) { S.trendNode = ""; S.trends = null; return; }
@@ -54,9 +91,10 @@ async function loadTrends(id) {
 }
 
 async function loadHealth(id) {
-  const [storage, hub] = await Promise.all([get("/api/storage"), get("/api/hub-health")]);
+  const [storage, hub, cost, ingest] = await Promise.all([get("/api/storage"), get("/api/hub-health"),
+    get("/api/cost?hours=24"), get("/api/ingest-rate")]);
   if (id !== S.version) return;
-  S.health = {storage, hub};
+  S.health = {storage, hub, cost, ingest};
 }
 
 async function refresh() {
@@ -80,9 +118,11 @@ async function refresh() {
       return;
     }
     if (S.view === "incidents" || S.view === "history") await loadTable(S.view === "history", id);
+    if (S.view === "incidents" && S.node) await loadNodeInfo(id);
     if (S.view === "trends") await loadTrends(id);
     if (S.view === "density") S.density = await get("/api/density?hours=168");
     if (S.view === "logs") S.logs = await get("/api/logs?hours=24&severity=elevated");
+    if (S.view === "alerts") S.alerts = await get("/api/alerts");
     if (S.view === "health") await loadHealth(id);
   } catch (error) {
     if (id !== S.version) return;
@@ -97,6 +137,7 @@ async function refresh() {
 
 function route() {
   invite.close();
+  S.palette = S.help = false;
   const hash = location.hash.slice(1) || "overview";
   const [mode, encoded] = hash.split("=", 2);
   let name = "";
@@ -112,6 +153,7 @@ function route() {
     S.offset = 0;
     S.filter = "";
     S.table = null;
+    if (S.nodeInfo?.node !== S.node) S.nodeInfo = null;
   }
   paint();
   refresh();
@@ -121,21 +163,68 @@ function hideDetail() {
   if (S.modalUID) location.hash = S.parentHash || "#overview";
 }
 
+/* ---------- palette and keyboard ---------- */
+
+function paletteItems() {
+  const go = route => () => { location.hash = route; };
+  const enc = encodeURIComponent;
+  const problems = S.overview?.problems || [];
+  return [
+    ...VIEWS.map(([v, label]) => ({group: "Tabs", label, hint: "#" + v, run: go(v)})),
+    ...problems.map(p => ({group: "Problems", label: p.finding, hint: [p.site, ...p.nodes].filter(Boolean).join(" · "),
+      run: go("incident=" + enc(p.uid))})),
+    ...problems.flatMap(p => p.members).map(m => ({group: "Incidents", label: [m.node, m.signal, m.entity].filter(Boolean).join(" "),
+      hint: m.severity, run: go("incident=" + enc(m.uid))})),
+    ...S.fleet.map(n => ({group: "Nodes", label: n.node, hint: [n.site, n.state].filter(Boolean).join(" · "), run: go("node=" + enc(n.node))})),
+    ...S.fleet.map(n => ({group: "Trends", label: n.node + " trends", run: go("trend=" + enc(n.node))})),
+    {group: "Actions", label: "Copy link to this view", run: () => copyText(location.href)},
+    {group: "Actions", label: "Refresh now", run: () => refresh()},
+    ...THEMES.map(t => ({group: "Actions", label: "Theme: " + t, hint: t === S.theme ? "current" : "",
+      run: () => { S.theme = THEMES[(THEMES.indexOf(t) + THEMES.length - 1) % THEMES.length]; nextTheme(); }})),
+    {group: "Actions", label: "Keyboard shortcuts", hint: "?", run: () => { S.help = true; paint(); }},
+  ];
+}
+
+let pendingG = 0;
+function onKey(e) {
+  if (e.key === "Escape") {
+    if (S.palette || S.help) { S.palette = S.help = false; paint(); return; }
+    return hideDetail();
+  }
+  const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]");
+  if ((e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault(); S.palette = !S.palette; S.help = false; return paint();
+  }
+  if (typing || e.ctrlKey || e.metaKey || e.altKey || S.palette || S.help || document.querySelector("dialog[open]")) return;
+  if (e.key === "/") { e.preventDefault(); S.palette = true; return paint(); }
+  if (e.key === "?") { S.help = true; return paint(); }
+  if (e.key === "g") { pendingG = Date.now(); return; }
+  if (pendingG && Date.now() - pendingG < 1200 && GOTO[e.key]) { pendingG = 0; location.hash = GOTO[e.key]; }
+  pendingG = 0;
+}
+
 /* ---------- rendering ---------- */
 
 function Header({ o, fleet }) {
   const live = fleet.filter(n => n.liveness === "live").length;
   const known = fleet.filter(n => n.liveness === "live").reduce((k, n) => k + n.open_incidents, 0);
-  const trust = !o ? null : o.orphan_samples ? o.orphan_samples + " unmatched samples" :
-    o.can_operate ? "Operator mode" : o.can_invite ? "Monitoring" : "Read only";
+  const trust = hubTrust(o, fleet, S.failure);
+  const mode = !o ? "" : o.can_operate ? "Operator mode" : o.can_invite ? "Monitoring" : "Read only";
   return html`<header inert=${Boolean(S.modalUID && S.incident)}>
-  <h1><svg viewBox="0 0 34 34" width="32" height="32" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#1a1915" stroke-width="2.5" />
-    <circle cx="17" cy="17" r="9" fill="none" stroke="#1a1915" stroke-width="1.5" stroke-dasharray="2 3" />
+  <h1><svg viewBox="0 0 34 34" width="32" height="32" aria-hidden="true"><circle class="ring" cx="17" cy="17" r="15" fill="none" stroke="#1a1915" stroke-width="2.5" />
+    <circle class="ring" cx="17" cy="17" r="9" fill="none" stroke="#1a1915" stroke-width="1.5" stroke-dasharray="2 3" />
     <circle cx="17" cy="17" r="3.5" fill="#e8461e" /></svg>smokemon</h1>
   <span class=${"pill" + (o && live !== fleet.length ? " bad" : "")} id="sum-nodes">${o ? `${live}/${fleet.length} live` : "—"}</span>
   <span class="pill" id="sum-open">${o ? `${known} open` : "—"}</span>
   <span class="spacer"></span>
-  <span class="pill" id="sum-trust">${trust ? html`<a href="#health">${trust}</a>` : null}</span>
+  <a href="#health" id="sum-trust" class=${"trust-chip " + trust.level} title=${trust.reasons.join("\n") || "Every node reported recently."}>
+    <span class=${"led " + (trust.level === "complete" ? "ok" : trust.level === "partial" ? "warn" : trust.level === "blind" ? "alarm" : "unknown")}></span>Hub · ${trust.label}</a>
+  ${mode ? html`<span class="pill stamp" id="sum-mode">${mode}</span>` : null}
+  <button type="button" class="theme-button" onClick=${nextTheme}
+    aria-label=${"Colour theme: " + S.theme + ". Switch to " + THEMES[(THEMES.indexOf(S.theme) + 1) % THEMES.length] + "."}>
+    <span aria-hidden="true">${S.theme === "dark" ? "☾" : S.theme === "light" ? "☀" : "◐"}</span> ${S.theme}</button>
+  <button type="button" class="palette-button" aria-label="Open command palette (Ctrl K)" onClick=${() => { S.palette = true; paint(); }}>
+    <span aria-hidden="true">⌕</span> Search <kbd>/</kbd></button>
   <span class="pill" id="sum-age">${o ? "Updated " + clock(o.until) : "—"}</span>
 </header>`;
 }
@@ -154,9 +243,12 @@ function IncidentDialog({ uid, incident, warning, o, fleet }) {
       html`<button type="button" class="close" aria-label="Close" ref=${close} onClick=${hideDetail}>×</button>`,
       html`<div id="incident-warning" role="alert" class="warn">${warning}</div>`,
       html`<div id="incident-body">${incidentView(incident, o.until, fleet.find(n => n.node === incident.node)?.heartbeat)}</div>`,
+      html`<h2>Share</h2>`,
+      html`<${ShareButtons} make=${kind => kind === "link" ? permalink("incident=" + encodeURIComponent(uid)) :
+        incidentSummary(incident, kind === "md")} />`,
       html`<h2>Operator notes</h2>`,
       html`<div id="incident-notes">${incident.notes.length ?
-        incident.notes.map(n => html`<p>${exactTime(n.ts)} ${tag(n.action)} ${n.note}</p>`) :
+        html`<ul class="tape">${incident.notes.map(n => html`<li><span class="muted">${exactTime(n.ts)}</span> ${tag(n.action, n.action === "ack" ? "ack" : "")} <span>${n.note}</span></li>`)}</ul>` :
         html`<p class="muted">No notes yet.</p>`}</div>`,
       html`<div id="incident-action"><${ActionForm} key=${uid} target="uid" acknowledged=${incident.acknowledged}
         canOperate=${o.can_operate} uid=${uid} onDone=${refresh} /></div>`,
@@ -171,19 +263,21 @@ function IncidentDialog({ uid, incident, warning, o, fleet }) {
 
 function App() {
   const o = S.overview, fleet = S.fleet, view = S.view;
-  const modal = Boolean(S.modalUID && S.incident);
+  const modal = Boolean(S.modalUID && S.incident) || S.palette || S.help;
   const goto = v => { location.hash = v; };
+  const closeOverlays = () => { S.palette = S.help = false; paint(); };
   const inviteButton = html`<button class="primary" data-invite aria-haspopup="dialog" hidden=${!o?.can_invite}
     onClick=${() => invite.open()}><span aria-hidden="true">+</span> Add nodes</button>`;
   return html`
 <${Header} o=${o} fleet=${fleet} />
 <nav inert=${modal}>${VIEWS.map(([v, label]) => html`<button data-v=${v} class=${v === view ? "on" : ""} onClick=${() => goto(v)}>${label}</button>`)}</nav>
 <main inert=${modal}>
-  <div id="failure" role="alert">${S.failure}${S.failure && S.modalUID && !modal ?
+  <div id="failure" role="alert">${S.failure}${S.failure && S.modalUID && !S.incident ?
     [" · ", html`<a href="#overview">Return to overview</a>`] : null}</div>
   <${OverviewSection} on=${view === "overview"} overview=${o} fleet=${fleet} onInvite=${() => invite.open()} />
   <${IncidentsSection} history=${false} on=${view === "incidents"} table=${S.table} node=${S.node} fleet=${fleet}
     overview=${o} offset=${S.offset} filter=${S.filter} hours=${S.histHours} onDone=${refresh}
+    nodeInfo=${S.nodeInfo?.node === S.node ? S.nodeInfo : null}
     onFilter=${v => { S.filter = v; paint(); }} onPage=${step => { S.offset += step * PAGE_SIZE; refresh(); }} />
   <${IncidentsSection} history=${true} on=${view === "history"} table=${S.table} node=${S.node} fleet=${fleet}
     overview=${o} offset=${S.offset} filter=${S.filter} hours=${S.histHours} onDone=${refresh}
@@ -197,22 +291,25 @@ function App() {
     onNode=${v => { location.hash = "trend=" + encodeURIComponent(v); }} onHours=${v => { S.trendHours = v; refresh(); }} />
   <${DensitySection} on=${view === "density"} data=${S.density} />
   <${LogsSection} on=${view === "logs"} data=${S.logs} />
-  <${HealthSection} on=${view === "health"} data=${S.health} />
+  <${AlertsSection} on=${view === "alerts"} data=${S.alerts} fleet=${fleet} />
+  <${HealthSection} on=${view === "health"} data=${S.health} overview=${o} fleet=${fleet} failure=${S.failure} />
 </main>
 <${IncidentDialog} uid=${S.modalUID} incident=${S.incident} warning=${S.incidentWarning} o=${o} fleet=${fleet} />
+${S.palette ? html`<${Palette} items=${paletteItems()} onClose=${closeOverlays} />` : null}
+${S.help ? html`<${ShortcutSheet} onClose=${closeOverlays} />` : null}
 <${InviteDialog} />`;
 }
 
 const root = /** @type {HTMLElement} */ (document.getElementById("app"));
 function paint() { render(html`<${App} />`, root); }
 
-document.addEventListener("keydown", e => { if (e.key === "Escape") hideDetail(); });
+document.addEventListener("keydown", onKey);
 window.addEventListener("hashchange", route);
 // Browser checks in scripts/ trigger an immediate refresh through this.
 Object.assign(window, {refresh});
 route();
 const every = Math.max(2, Number(new URLSearchParams(location.search).get("refresh")) || 10);
 setInterval(() => {
-  if (!document.hidden && !actionState.submitting && !S.refreshing &&
+  if (!document.hidden && !actionState.submitting && !S.refreshing && !S.palette &&
     (S.modalUID || !document.querySelector("details[open] form"))) refresh();
 }, every * 1000);

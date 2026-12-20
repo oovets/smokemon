@@ -4,6 +4,7 @@
 import { coverage, detector } from "./fleet.mjs";
 import { bySite, clock, value } from "./format.mjs";
 import { html } from "./html.mjs";
+import { ShareButtons, permalink, problemSummary } from "./share.mjs";
 import { joined, link, stat, tag } from "./ui.mjs";
 
 /** Nodes whose view of the world is incomplete: not fully covered, or holding unconfirmed incidents. */
@@ -50,12 +51,29 @@ function Readout({ o, fleet, uncertain }) {
   </div>`;
 }
 
-function Problem({ p }) {
+const SEV_TONE = sev => sev === "warn" ? "warn" : sev === "info" ? "" : "err";
+
+/** When each symptom started, on a shared axis from the first onset to now. */
+function Sequence({ members, now }) {
+  const starts = members.map(m => m.opened_ts).filter(Number.isFinite);
+  if (starts.length < 2) return null;
+  const t0 = Math.min(...starts), span = Math.max(now - t0, 1);
+  const first = members.find(m => m.opened_ts === t0);
+  return html`<div class="sequence" role="img" aria-label=${"Onsets: " + members.map(m => m.signal + " at " + clock(m.opened_ts)).join(", ")}>
+    <h4>Sequence · ${first.node} ${first.signal} first</h4>
+    ${members.map(m => html`<div class="lane" key=${m.uid}>
+      <span class="mono">${m.node} ${m.signal}</span>
+      <span class="track"><i class=${"run " + SEV_TONE(m.severity)} style=${"left:" + (100 * (m.opened_ts - t0) / span) + "%"}></i></span>
+      <span class="mono muted">${clock(m.opened_ts)}</span></div>`)}
+  </div>`;
+}
+
+function Problem({ p, now }) {
   const unknown = p.state === "unknown";
   const ack = p.members.filter(m => m.acknowledged).length;
   const root = p.members.find(m => m.uid === p.uid);
   return html`<article class=${"case" + (unknown ? " unknown" : "")}>
-    <div class="bar">${tag(unknown ? "unconfirmed" : p.severity, unknown ? "unknown" : p.severity === "warn" ? "warn" : "err")}
+    <div class="bar">${tag(unknown ? "unconfirmed" : p.severity, unknown ? "unknown" : SEV_TONE(p.severity))}
       <b>${p.site || "Unassigned"}</b>
       <span>${joined(p.nodes.map(n => link("node", n)), " · ")}</span>
       <span class="muted">since ${clock(p.start)}</span>
@@ -64,10 +82,18 @@ function Problem({ p }) {
       <h3>${p.finding}</h3>
       <p class="mono">${root.signal} ${root.entity} · ${value(p.worst_value, p.unit)} worst · last change ${clock(p.last_ts)}</p>
       ${p.members.length > 1 ? html`<h4>${p.members.length} related incidents</h4>
-        <ul class="members">${p.members.map(m => html`<li key=${m.uid}>${link("incident", m.uid, [m.node, m.signal, m.entity].join(" "))}${m.acknowledged ? html`<span class="ackd">ACK</span>` : null}</li>`)}</ul>` : null}
+        <ul class="members">${p.members.map(m => html`<li key=${m.uid}>
+          ${tag(m.state === "unknown" ? "unconfirmed" : m.severity, m.state === "unknown" ? "unknown" : SEV_TONE(m.severity))}
+          ${link("incident", m.uid, [m.node, m.signal, m.entity].join(" "))}
+          ${m.worst_value != null ? html`<span>worst ${value(m.worst_value, m.unit || "")}</span>` : null}
+          <span class="muted">since ${clock(m.opened_ts)}</span>
+          ${m.acknowledged ? html`<span class="ackd">ACK</span>` : null}</li>`)}</ul>
+        <${Sequence} members=${p.members} now=${now} />` : null}
     </div>
     <div class="check"><h4>Check first</h4><p>${p.step}</p>
       <div class="actions">${link("incident", p.uid, "Investigate")}${link("trend", root.node, "Trends")}</div></div>
+    <div class="case-foot"><${ShareButtons} make=${kind => kind === "link" ? permalink("incident=" + encodeURIComponent(p.uid)) :
+      problemSummary(p, kind === "md")} /></div>
   </article>`;
 }
 
@@ -90,7 +116,7 @@ export function OverviewSection({ on, overview, fleet, onInvite }) {
       ${nodes.map(n => html`<div>${link("node", n.node)} · ${coverage(n)}</div>`)}</div>`) : null}</div>
     <h2 class="panel-title">Problems</h2>
     <div id="issues" class="stack">${o ? [
-      problems.length ? problems.map(p => html`<${Problem} key=${p.uid} p=${p} />`) : html`<div class="empty">${empty}</div>`,
+      problems.length ? problems.map(p => html`<${Problem} key=${p.uid} p=${p} now=${o.until} />`) : html`<div class="empty">${empty}</div>`,
       o.truncated ? html`<p class="muted">More incidents available in <a href="#incidents">Incidents</a>.</p>` : null] : null}</div>
     <div class="overview-lower">
       <div>

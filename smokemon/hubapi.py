@@ -253,7 +253,10 @@ def overview(conn, now=None):
                 "step": step,
                 "state": root["state"],
                 "severity": root["severity"],
-                "members": [{k: i[k] for k in ("node", "uid", "signal", "entity", "acknowledged")} for i in members],
+                # Per symptom: enough to show which one started first and how far each went.
+                "members": [{k: i.get(k) for k in ("node", "uid", "signal", "entity", "acknowledged", "opened_ts",
+                                                   "severity", "state", "worst_value", "unit", "baseline")}
+                            for i in members],
             }
         )
     # Bound this summary to a small index tail. Full per-node history is
@@ -430,6 +433,48 @@ def inventory(conn, now: float | None = None) -> dict:
 
 
 # ---------- hub self-health ----------
+
+def alerts_view(conn, now: float | None = None) -> dict:
+    """What the hub's alert pass is doing, for the dashboard's Alerts tab.
+
+    The destination is reported by kind and host only: the full SMOKEMON_NOTIFY_URL usually
+    carries the secret (an ntfy topic, a webhook path), and every dashboard reader can see this.
+    Rows are the alerts alert_state currently tracks; `status` says what happened to each:
+    sent (notified_ts set), held (maintenance or acknowledged), muted (SMOKEMON_ALERT_MUTE),
+    tracked (no destination configured), or unsent (the last send failed and is retried on the
+    next pass)."""
+    from urllib.parse import urlparse
+
+    from . import alerts, notify, triage
+
+    now = time.time() if now is None else now
+    url = config.NOTIFY_URL
+    snapshot = _snapshot(conn, now)
+    rows = []
+    for key, row in alerts.load_state(conn, now).items():
+        node = snapshot.get(row["node"], {})
+        held = bool(node.get("maintenance_until")) or triage.acknowledged(conn, key)
+        muted = alerts._muted(key)
+        status = ("sent" if row["notified_ts"] else "held" if held else "muted" if muted
+                  else "unsent" if url else "tracked")
+        rows.append({"key": key, "node": row["node"], "kind": row["kind"], "label": row["label"],
+                     "severity": row["severity"], "detail": row["detail"], "first_ts": row["first_ts"],
+                     "notified_ts": row["notified_ts"], "status": status,
+                     "maintenance_until": node.get("maintenance_until")})
+    rows.sort(key=lambda r: (-(r["severity"] or 0), r["first_ts"] or 0))
+    return {
+        "tracking": bool(config.ALERT_TRACK or url),
+        "destination": {"kind": (config.NOTIFY_KIND or notify.detect_kind(url)) if url else None,
+                        "host": urlparse(url).hostname if url else None},
+        "min_severity": config.NOTIFY_MIN_SEVERITY,
+        "renotify_s": config.ALERT_RENOTIFY_S,
+        "notify_resolved": config.ALERT_NOTIFY_RESOLVED,
+        "eval_interval_s": config.ALERT_EVAL_INTERVAL,
+        "mute": list(config.ALERT_MUTE),
+        "alerts": rows,
+        "now": now,
+    }
+
 
 def hub_health(conn, now: float | None = None) -> dict:
     """What the hub knows about its own trustworthiness.

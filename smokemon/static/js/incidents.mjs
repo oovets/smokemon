@@ -5,6 +5,7 @@ import { nodeTile } from "./fleet.mjs";
 import { clock, dur, value } from "./format.mjs";
 import { html, useState } from "./html.mjs";
 import { stateTag } from "./incident.mjs";
+import { NodeDetails } from "./node.mjs";
 
 const COLUMNS = [["opened_ts", "opened"], ["node", "node"], ["signal", "signal"],
   ["worst_value", "worst"], ["lasted_s", "time open"], ["state", "state"]];
@@ -75,7 +76,7 @@ function Pager({ offset, truncated, onPage }) {
  * `table` is the page loaded by the app for this tab, or null before the first load.
  */
 export function IncidentsSection({ history, on, table, node, fleet, overview, offset, filter, hours,
-  onFilter, onHours, onPage, onDone }) {
+  nodeInfo, onFilter, onHours, onPage, onDone }) {
   const prefix = history ? "hist" : "inc";
   const mine = table && table.history === history ? table : null;
   const loaded = Boolean(table);
@@ -98,7 +99,8 @@ export function IncidentsSection({ history, on, table, node, fleet, overview, of
   return html`<section id="v-incidents" class=${on ? "on" : ""}>
     <h2>Open & unconfirmed <span id="node-filter">${clear}</span></h2>
     <div id="selected-node">${!node || !loaded ? null : !n ? "Unknown node" :
-      html`<div class="frame">${nodeTile(n)}<${ActionForm} target="node" canOperate=${overview?.can_operate} node=${node} onDone=${onDone} /></div>`}</div>
+      [html`<div class="frame">${nodeTile(n)}<${ActionForm} target="node" canOperate=${overview?.can_operate} node=${node} onDone=${onDone} /></div>`,
+        html`<${NodeDetails} info=${nodeInfo} now=${overview?.until} />`]}</div>
     ${filterBox}${body}
   </section>`;
 }

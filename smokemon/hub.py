@@ -393,6 +393,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/inventory":
                 with _read_lock:
                     return self._send(200, hubapi.inventory(_ro_conn))
+            if u.path == "/api/alerts":
+                data = _cached("alerts", lambda: _ro_call(hubapi.alerts_view), ttl=10.0)
+                return self._send(200, data)
             if u.path == "/api/hub-health":
                 data = _cached("hub-health",
                                lambda: _ro_call(hubapi.hub_health),
@@ -614,7 +617,7 @@ def main() -> int:
         f"hub listening on {config.HUB_BIND}:{config.HUB_PORT} db={config.HUB_DB} "
         "(dashboard GET / · POST /ingest · GET /metrics /api/fleet /api/incidents "
         "/api/incident /api/density /api/logs /api/nodes /api/inventory "
-        "/api/hub-health /api/cost /api/ingest-rate)"
+        "/api/hub-health /api/alerts /api/cost /api/ingest-rate)"
     )
     try:
         srv.serve_forever()
