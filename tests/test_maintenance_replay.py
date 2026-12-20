@@ -147,3 +147,49 @@ def test_overview_route_serves_a_past_moment(hub_db, monkeypatch):
         srv.server_close()
         conn.close()
         ro.close()
+
+
+def _replay_fixture(conn):
+    """pi reports from T; "late" first reports at T+1000. Incident A on pi opens at T, gets a
+    sample at T+600 and an acknowledgement at T+700."""
+    T = 2000.0
+    schema.insert(conn, "heartbeats", [dict(ts=T + k * 60, interval_s=60) for k in range(20)], node="pi")
+    schema.insert(conn, "heartbeats", [dict(ts=T + 1000, interval_s=60)], node="late")
+    schema.insert(conn, "incidents", [dict(ts=T, uid="A", transition="open", signal="ping.loss", entity="1.1.1.1",
+                                           severity="error", opened_ts=T, worst_value=50)], node="pi")
+    schema.insert(conn, "incident_samples", [dict(ts=T + 600, uid="A", phase="during", signal="ping.loss",
+                                                  entity="1.1.1.1", value=60)], node="pi")
+    conn.commit()
+    triage.record(conn, dict(action="ack", uid="A"), T + 700)
+    return T
+
+
+def test_replay_leaves_out_nodes_that_had_not_reported_yet(hub_conn):
+    T = _replay_fixture(hub_conn)
+    early = hubapi.overview(hub_conn, T + 50, replay=True)
+    assert [n["node"] for n in early["fleet"]] == ["pi"]
+    later = hubapi.overview(hub_conn, T + 1100, replay=True)
+    assert {n["node"] for n in later["fleet"]} == {"pi", "late"}
+
+
+def test_replay_keeps_a_node_known_only_from_its_incidents(hub_conn):
+    schema.insert(hub_conn, "incidents", [dict(ts=500, uid="Z", transition="open", signal="disk.used_pct", entity="/",
+                                               severity="warn", opened_ts=500, worst_value=95)], node="quiet")
+    hub_conn.commit()
+    assert [n["node"] for n in hubapi.overview(hub_conn, 600, replay=True)["fleet"]] == ["quiet"]
+    assert hubapi.overview(hub_conn, 400, replay=True)["fleet"] == []
+
+
+def test_replay_shows_evidence_and_acknowledgements_as_they_were_then(hub_conn):
+    T = _replay_fixture(hub_conn)
+    [early] = hubapi.overview(hub_conn, T + 50, replay=True)["problems"]
+    assert early["last_ts"] == T and not early["members"][0]["acknowledged"]
+    [later] = hubapi.overview(hub_conn, T + 800, replay=True)["problems"]
+    assert later["last_ts"] == T + 600 and later["members"][0]["acknowledged"]
+
+
+def test_live_overview_is_unchanged_by_the_replay_bounds(hub_conn):
+    T = _replay_fixture(hub_conn)
+    [live] = hubapi.overview(hub_conn, T + 50)["problems"]
+    assert live["last_ts"] == T + 600 and live["members"][0]["acknowledged"]
+    assert {n["node"] for n in hubapi.overview(hub_conn, T + 50)["fleet"]} == {"pi", "late"}

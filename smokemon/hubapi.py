@@ -107,8 +107,12 @@ def _selected(conn, since, now, node=None, scope="all", limit=None, min_severity
     return rows[offset : offset + limit if limit is not None else None]
 
 
-def _snapshot(conn, now):
-    """Fetch one recent observation per node without a pass through its history."""
+def _snapshot(conn, now, replay=False):
+    """Fetch one recent observation per node without a pass through its history.
+
+    With `replay`, `now` is a moment in the past and only nodes that had sent something by
+    then are included: the registry holds today's nodes, and one that joined later would
+    otherwise read as an unknown gap at a time it did not exist yet."""
     hbs = {}
     if current.available(conn):
         cols = query._heartbeat_cols(conn)
@@ -121,6 +125,8 @@ def _snapshot(conn, now):
             hbs[row[0]] = dict(zip(cols, row[1:])) if row[1] else None
     else:
         hbs = {n: query.latest_heartbeat(conn, n, now) for n in nodes(conn)}
+    if replay:
+        hbs = {node: hb for node, hb in hbs.items() if hb or _seen_by(conn, node, now)}
     windows = triage.maintenance(conn, now)
     out = {}
     for node, hb in hbs.items():
@@ -171,9 +177,15 @@ def _decorate(inc, snapshot):
     return inc
 
 
-def fleet(conn, now: float | None = None) -> list[dict]:
+def _seen_by(conn, node, now):
+    """Whether `node` had sent an incident transition or an event at or before `now`."""
+    return any(conn.execute(f"SELECT 1 FROM {table} WHERE node=? AND ts<=? LIMIT 1", (node, now)).fetchone()
+               for table in ("incidents", "ext_events"))
+
+
+def fleet(conn, now: float | None = None, replay: bool = False) -> list[dict]:
     now = time.time() if now is None else now
-    snapshot = _snapshot(conn, now)
+    snapshot = _snapshot(conn, now, replay)
     for inc in _selected(conn, 0, now, scope="active"):
         row = snapshot.get(inc["node"])
         if not row:
@@ -204,18 +216,20 @@ def incidents_feed(
     now: float | None = None,
     scope: str = "all",
     offset: int = 0,
+    replay: bool = False,
 ) -> dict:
     """Open and uncertain faults always survive the history cutoff and come first."""
     now = time.time() if now is None else now
     since = now - hours * 3600
-    snapshot = _snapshot(conn, now)
+    snapshot = _snapshot(conn, now, replay)
     rows = _selected(conn, since, now, node, scope, limit + 1, min_severity, offset)
     out = [_decorate(i, snapshot) for i in rows[:limit]]
     counts = {"total": len(out), "ongoing": 0, "unknown": 0, "closed": 0}
     has_notes = triage.enabled(conn)
     for inc in out:
         counts[inc["state"]] += 1
-        inc["acknowledged"] = has_notes and triage.acknowledged(conn, inc["uid"])
+        # In a replay, only acknowledgements made by then count.
+        inc["acknowledged"] = has_notes and triage.acknowledged(conn, inc["uid"], until=now if replay else None)
     return {
         "since": since,
         "until": now,
@@ -226,15 +240,20 @@ def incidents_feed(
     }
 
 
-def overview(conn, now=None):
-    """One actionable item per related disturbance, with all source IDs retained."""
+def overview(conn, now=None, replay=False):
+    """One actionable item per related disturbance, with all source IDs retained.
+
+    `replay` marks `now` as a moment in the past (the dashboard's time travel): nodes, evidence
+    and acknowledgements that arrived later are left out, so the view is what the hub had then."""
     now = time.time() if now is None else now
-    items = incidents_feed(conn, now=now, scope="active", limit=2000)
+    items = incidents_feed(conn, now=now, scope="active", limit=2000, replay=replay)
     groups = []
     for group in analyze.problems(items["incidents"]):
         root = group["root"]
         members = group["members"]
         samples = query.load_incident_samples(conn, root["uid"], root["node"])
+        if replay:
+            samples = [s for s in samples if s["ts"] <= now]
         context = [s for s in samples if s["phase"] == "context"]
         finding, step = analyze.diagnosis(root, context)
         if len(group["nodes"]) > 1 and root["state"] == "ongoing":
@@ -280,7 +299,7 @@ def overview(conn, now=None):
         ]
     return {
         "problems": groups,
-        "fleet": fleet(conn, now),
+        "fleet": fleet(conn, now, replay),
         "orphan_samples": query.orphan_stats(conn, now)[0],
         "recurring": recurring,
         "truncated": items["truncated"],

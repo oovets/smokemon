@@ -376,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     # A moment in the past: rebuilt from the transition log and heartbeats up to
                     # `at`. Whole seconds keep the cache keys few; a past view does not change.
-                    data = _cached(f"overview@{at}", lambda: _ro_call(lambda c: hubapi.overview(c, at)), ttl=60)
+                    data = _cached(f"overview@{at}", lambda: _ro_call(lambda c: hubapi.overview(c, at, replay=True)), ttl=60)
                 return self._send(200, {**data, "can_operate": bool(config.OPERATOR_TOKEN),
                                         "can_invite": self._invite_origin() is not None})
             if u.path == "/api/trends":
