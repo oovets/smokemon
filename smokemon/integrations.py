@@ -79,7 +79,7 @@ def view(conn):
                conn.execute(f"SELECT {fields} FROM alert_history ORDER BY id DESC LIMIT 100")]
     return dict(integrations=list(targets.values()), rules=rules(conn), history=history,
                 kinds=KINDS, signals=["contact", "coverage", *sorted(detect.SIGNAL_KINDS), "app.*"],
-                email_ready=bool(config.SMTP_HOST and config.SMTP_FROM), can_operate=bool(config.OPERATOR_TOKEN))
+                email_ready=bool(config.SMTP_HOST and config.SMTP_FROM))
 
 
 def record(conn, target, event, summary, count, error, now):

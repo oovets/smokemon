@@ -4,6 +4,7 @@
 // operator is typing; the token field is cleared as soon as it has been read.
 import { clock } from "./format.mjs";
 import { html, useRef, useState } from "./html.mjs";
+import { operatorAccess } from "./operator.mjs";
 
 /** True while a POST is in flight; the refresh loop holds off until it settles. */
 export const actionState = { submitting: false };
@@ -12,7 +13,7 @@ export const actionState = { submitting: false };
 async function post(form, payload) {
   const token = form.elements.token.value;
   form.elements.token.value = "";
-  const r = await fetch("/api/actions", {method: "POST",
+  const r = await fetch("/api/actions", {method: "POST", redirect: "error", cache: "no-store",
     headers: {"Content-Type": "application/json", "Authorization": "Bearer " + token},
     body: JSON.stringify(payload)});
   const result = await r.json();
@@ -21,15 +22,15 @@ async function post(form, payload) {
 }
 
 /**
- * @param {{target: "node"|"uid", acknowledged?: boolean, canOperate: boolean,
+ * @param {{target: "node"|"uid", acknowledged?: boolean, access: {can_operate: boolean, operator_device?: boolean},
  *          node?: string, uid?: string, windows?: any[], onDone: () => Promise<void>}} props
  */
-export function ActionForm({ target, acknowledged = false, canOperate, node, uid, windows = [], onDone }) {
+export function ActionForm({ target, acknowledged = false, access, node, uid, windows = [], onDone }) {
   const [error, setError] = useState("");
   const details = useRef(null);
   const formRef = useRef(null);
-  if (!canOperate) return null;
-  if (!window.isSecureContext) return html`<p class="muted">Open this page over HTTPS or loopback to use operator actions.</p>`;
+  if (!access?.can_operate) return null;
+  if (!operatorAccess(access)) return html`<p class="muted">Use HTTPS, loopback or an authorized device for operator actions.</p>`;
   const maintenance = target === "node";
 
   const submit = async e => {

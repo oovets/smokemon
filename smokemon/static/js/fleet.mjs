@@ -1,8 +1,10 @@
 // @ts-check
 // Node cards: the Sites & nodes tab, and the node header on a filtered incident list.
 import { bySite, clock, dur, value } from "./format.mjs";
-import { html } from "./html.mjs";
+import { html, useEffect, useState } from "./html.mjs";
+import { SiteEditor } from "./sites.mjs";
 import { joined, link, tag } from "./ui.mjs";
+import { NodeUpdates } from "./updates.mjs";
 
 /** Why a node's view of the world may be incomplete, as one line of text ("" when it isn't). */
 export function coverage(n) {
@@ -80,7 +82,7 @@ export function pingSummary(h) {
 }
 
 /** One node's card. */
-export function nodeTile(n) {
+export function nodeTile(n, onEditSite = null) {
   const h = n.heartbeat || {};
   const tone = n.state === "ok" ? "ok" : n.state === "critical" ? "err" : n.liveness === "live" ? "warn" : "unknown";
   return html`<article class=${"node s-" + n.state}>
@@ -90,7 +92,10 @@ export function nodeTile(n) {
     ${pingSummary(h)}
     <div class="warn">${coverage(n)}</div>
     ${n.maintenance_until ? tag("Maintenance until " + clock(n.maintenance_until), "warn") : null}
-    <div class="actions">${link("node", n.node, "Incidents")} ${link("wifi", n.node, "Wi-Fi")} ${link("trend", n.node, "Trends")} ${link("history", n.node, "History")}</div>
+    <div class="actions">${link("node", n.node, "Incidents")} ${link("wifi", n.node, "Wi-Fi")} ${link("trend", n.node, "Trends")} ${link("history", n.node, "History")}
+      ${onEditSite ? html`<button type="button" data-edit-site=${n.node} aria-haspopup="dialog"
+        onClick=${() => onEditSite(n.node)}>Edit site</button>` : null}
+    </div>
   </article>`;
 }
 
@@ -110,7 +115,7 @@ export function detector(n) {
 }
 
 /** Sites & nodes tab body: per site, a strip of detectors and then the node cards. */
-export function FleetView({ fleet }) {
+function fleetCards(fleet, onEditSite) {
   const sites = bySite(fleet);
   if (!sites.length) return "Waiting for the first heartbeat.";
   return sites.map(([site, nodes]) => {
@@ -123,6 +128,41 @@ export function FleetView({ fleet }) {
         !alarms && !silent && html`<span class="ok">all quiet</span>`], " · ")}</span></h3>
       <div class="detectors">${nodes.map(detector)}</div>
     </div>
-    <div class="fleet">${nodes.map(nodeTile)}</div>`;
+    <div class="fleet">${nodes.map(n => nodeTile(n, onEditSite))}</div>`;
   });
+}
+
+export function FleetView({ overview, updates, onInvite, onDone }) {
+  const {fleet} = overview;
+  const [editor, setEditor] = useState(null);
+  const [saved, setSaved] = useState("");
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(""), 5000);
+    return () => clearTimeout(timer);
+  }, [saved]);
+
+  const edit = overview.can_edit_sites === true ? (node = "") => {
+    setSaved("");
+    // Keep both the initial labels and their revisions through background refreshes.
+    setEditor({fleet, node});
+  } : null;
+  const applied = count => {
+    setEditor(null);
+    setSaved("Saved site changes for " + count + (count === 1 ? " node." : " nodes."));
+    onDone();
+  };
+  return html`<div class="title-row"><h2>Sites & nodes</h2>
+    <div class="actions">
+      ${edit ? html`<button id="manage-sites" aria-haspopup="dialog" disabled=${!fleet.length}
+        onClick=${() => edit()}>Manage sites</button>` : null}
+      <button class="primary" data-invite aria-haspopup="dialog" hidden=${!overview.can_invite}
+        onClick=${onInvite}><span aria-hidden="true">+</span> Add nodes</button>
+    </div>
+  </div>
+  <${NodeUpdates} data=${updates} onDone=${onDone} />
+  <div id="fleet-full">${fleetCards(fleet, edit)}</div>
+  <div id="site-saved" role="status">${saved}</div>
+  ${edit && editor ? html`<${SiteEditor} fleet=${editor.fleet} node=${editor.node} onCancel=${() => setEditor(null)}
+    onSaved=${applied} onRefresh=${onDone} />` : null}`;
 }

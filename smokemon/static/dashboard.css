@@ -218,8 +218,9 @@ output{color:var(--alarm-ink);align-self:center}
 .node .n{display:flex;justify-content:space-between;align-items:baseline;gap:7px;flex-wrap:wrap;font:600 14px var(--mono)}
 .node .n span{min-width:0}
 .node .m{color:var(--graphite);font-size:13px;line-height:1.75}
-.node .actions{margin-top:8px;gap:14px}
+.node .actions{margin-top:8px;gap:8px 14px}
 .node .actions a{font:500 12px var(--mono);text-transform:uppercase;letter-spacing:.04em}
+.node [data-edit-site]{font:500 12px var(--mono);min-height:32px;padding:4px 10px}
 .s-ok{border-top-color:var(--ok)}.s-degraded,.s-incomplete{border-top-color:var(--warn)}
 .s-critical{border-top-color:var(--alarm-line)}.s-stale{border-top-color:var(--graphite)}
 .s-dead,.s-unknown{border-top-color:var(--unknown)}
@@ -296,10 +297,42 @@ pre{background:var(--paper-hi);border:1px solid var(--rule-2);padding:10px;overf
 .cell{width:12px;height:16px;background:var(--paper-lo)}
 .cell.w2{background:var(--warn)}.cell.w3{background:var(--alarm-line)}.cell.w4{background:var(--alarm)}
 
-/* ---------- add nodes dialog ---------- */
-#invite{width:min(544px,calc(100% - 24px));margin:auto;color:var(--ink);padding:22px;background:var(--paper);
+/* ---------- fleet dialogs ---------- */
+#invite,#sites-editor,#operator-dialog{width:min(544px,calc(100% - 24px));margin:auto;color:var(--ink);padding:22px;background:var(--paper);
   border:2px solid var(--ink);box-shadow:10px 10px 0 var(--shadow)}
-#invite::backdrop{background:#16150fb3}
+#invite::backdrop,#sites-editor::backdrop,#operator-dialog::backdrop{background:#16150fb3}
+#operator-dialog .title-row{margin-bottom:14px}
+#operator-dialog .actions{justify-content:flex-end;margin-top:18px}
+#operator-dialog label{font-weight:600}
+#operator-token{display:block;width:100%;margin-top:6px;resize:none;font:14px/1.5 var(--mono);word-break:break-all}
+#operator-copy-status{flex:1;font-size:13px}
+#operator-copy-status:empty{display:none}
+#sites-editor{width:min(760px,calc(100% - 24px))}
+#sites-editor form{flex-flow:column nowrap;margin:0;gap:12px;max-height:calc(100dvh - 100px)}
+#sites-editor form>*{flex-shrink:0;min-width:0}
+#sites-editor .title-row{margin:0}
+#sites-editor .site-rows{flex-shrink:1;overflow:auto;min-height:88px;padding:4px 0;
+  border-block:1px solid var(--rule-2);overscroll-behavior:contain}
+#site-unassigned{flex:none;width:18px;height:18px;min-height:0;margin:0;accent-color:var(--ink)}
+[data-site-row]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) auto;align-items:center;
+  gap:8px 12px;padding:10px;overflow-wrap:anywhere;border-left:4px solid transparent}
+[data-site-row]+[data-site-row]{border-top:1px solid var(--rule)}
+[data-site-row].edited{background:var(--paper-lo);border-left-color:var(--ok)}
+[data-site-row] small{display:block;font-size:12px}
+[data-site-row] .actions{gap:6px;justify-content:flex-end}
+[data-site-row] button{font-size:13px;padding:6px 9px}
+.site-submit{justify-content:flex-end}.site-submit .mono{margin-right:auto}
+#site-error:empty{display:none}
+#site-saved:not(:empty){position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:5;
+  width:max-content;max-width:90%;padding:10px 18px;font-weight:600;background:var(--bar);color:var(--bar-fg);
+  border-left:6px solid var(--ok);pointer-events:none}
+@media(max-width:620px){
+  #sites-editor{padding:14px}
+  #sites-editor form{max-height:calc(100dvh - 68px)}
+  #sites-editor input{font-size:16px}
+  [data-site-row]{grid-template-columns:minmax(0,1fr)}
+  .site-submit .mono{flex-basis:100%}
+}
 #invite [hidden]{display:none}
 #invite .title-row{margin-bottom:10px}
 #invite p{margin:0 0 14px}
@@ -443,7 +476,8 @@ label.inline{display:inline-flex;align-items:center;gap:8px;font:500 12px var(--
   .site-plan .detector{border-right:0;border-bottom:1px solid var(--rule)}
 }
 @media(max-width:560px){
-  #invite{padding:16px}#invite-form input{font-size:16px}#v-overview .title-row .muted{display:none}
+  #invite,#operator-dialog{padding:16px}#invite-form input{font-size:16px}#v-overview .title-row .muted{display:none}
+  #operator-copy-status{flex-basis:100%}
 }
 @media(prefers-reduced-motion:reduce){.led.alarm{animation:none}}
 

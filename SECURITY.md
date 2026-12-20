@@ -50,12 +50,27 @@ flagging even where the trade-off is documented.
   router scripts as root and relies on its pinned ssh host and the restricted
   sender on the hub. keep updater scripts and service units root-owned.
 
+- devices listed in `SMOKEMON_UPDATE_ADMINS` can also edit site assignments
+  from the private dashboard. changes can affect routing to existing alert
+  destinations. restrict this list to trusted administrators. site assignments
+  stay on the hub and do not change node keys or installation defaults.
+
 - the optional operator actions use a separate bearer token. anyone with that
   token can acknowledge incidents, add notes, silence nodes, change alert
   routing, configure outbound destinations and send tests. restrict the token
   to operators trusted to send incident data outside the hub.
-  leave SMOKEMON_OPERATOR_TOKEN unset to disable these actions. the dashboard
-  only offers token entry over HTTPS or loopback.
+  anyone with access to a device in `SMOKEMON_OPERATOR_ADMINS` can create,
+  replace or disable a dashboard token. this permission is separate from fleet
+  updates and enrollment. only allow trusted single-user devices connecting
+  directly over tailscale with a configured dashboard origin. other browsers
+  need HTTPS or loopback for token entry.
+
+- the hub displays each generated token once and stores its digest in the
+  local hub database. replacing or disabling the token revokes it immediately.
+  an environment `SMOKEMON_OPERATOR_TOKEN` takes precedence and prevents
+  dashboard changes. leave both operator settings empty to disable access.
+  restoring a backup or re-enabling dashboard management can restore a
+  previous digest. replace the token after a restore.
 
 - fping needs raw-socket privileges (smokemon.probes.ping). install.sh grants them with
   setcap cap_net_raw+ep on the fping binary, so no sudo and no sudoers rule are needed.

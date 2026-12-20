@@ -21,7 +21,7 @@ import html
 import re
 import time
 
-from . import analyze, config, current, query, triage
+from . import analyze, config, current, query, sites, triage
 
 # Heartbeat multiples rather than absolute seconds: the node carries its own interval in the
 # row, so a node deliberately running a slower heartbeat is not declared dead by a hub-side
@@ -127,6 +127,7 @@ def _snapshot(conn, now, replay=False):
         hbs = {n: query.latest_heartbeat(conn, n, now) for n in nodes(conn)}
     if replay:
         hbs = {node: hb for node, hb in hbs.items() if hb or _seen_by(conn, node, now)}
+    assignments = sites.assignments(conn, now if replay else None)
     windows = triage.maintenance(conn, now)
     out = {}
     for node, hb in hbs.items():
@@ -138,9 +139,14 @@ def _snapshot(conn, now, replay=False):
             drops = h.get("signal_drops") or 0
         faults = [p for p in (h.get("probe_faults") or "").split(",") if p]
         incomplete = bool(drops or faults or h.get("signals") == 0)
+        reported = h.get("site") or ""
+        override, revision = assignments.get(node, (None, 0))
         out[node] = {
             "node": node,
-            "site": h.get("site") or "",
+            "site": reported if override is None else override,
+            "reported_site": reported,
+            "site_override": override,
+            "site_revision": revision,
             "liveness": live,
             "state": live if live != "live" else ("incomplete" if incomplete else "ok"),
             "age_s": round(age, 1) if hb else None,

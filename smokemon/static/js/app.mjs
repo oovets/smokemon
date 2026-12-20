@@ -18,6 +18,7 @@ import { IncidentsSection } from "./incidents.mjs";
 import { IntegrationsSection } from "./integrations.mjs";
 import { InviteDialog, invite } from "./invite.mjs";
 import { LogsSection } from "./logs.mjs";
+import { operatorAccess } from "./operator.mjs";
 import { OverviewSection } from "./overview.mjs";
 import { Palette, ShortcutSheet } from "./palette.mjs";
 import { REPLAY_STEP_S, ReplayBar, replayMarks, replayRoute } from "./replay.mjs";
@@ -25,7 +26,7 @@ import { ShareButtons, copyText, incidentSummary, permalink } from "./share.mjs"
 import { TrendsSection } from "./trends.mjs";
 import { hubTrust } from "./trust.mjs";
 import { tag } from "./ui.mjs";
-import { NodeUpdates, loadUpdates } from "./updates.mjs";
+import { loadUpdates } from "./updates.mjs";
 import { WifiSection } from "./wifi.mjs";
 
 const VIEWS = [["overview", "Overview"], ["incidents", "Incidents"], ["fleet", "Sites & nodes"],
@@ -240,6 +241,7 @@ function paletteItems() {
 
 let pendingG = 0;
 function onKey(e) {
+  if (document.querySelector("#sites-editor[open], #operator-dialog[open]")) return;
   if (e.key === "Escape") {
     if (S.palette || S.help) { S.palette = S.help = false; paint(); return; }
     return hideDetail();
@@ -268,7 +270,8 @@ function Header({ o, fleet }) {
   const live = fleet.filter(n => n.liveness === "live").length;
   const known = fleet.filter(n => n.liveness === "live").reduce((k, n) => k + n.open_incidents, 0);
   const trust = hubTrust(o, fleet, S.failure);
-  const mode = !o ? "" : o.can_operate ? "Operator mode" : o.can_invite ? "Monitoring" : "Read only";
+  const mode = !o ? "" : o.can_operate && operatorAccess(o) ? "Operator mode" :
+    o.can_invite || o.can_manage_operator ? "Monitoring" : "Read only";
   return html`<header inert=${Boolean(S.modalUID && S.incident)}>
   <h1><svg viewBox="0 0 34 34" width="32" height="32" aria-hidden="true"><circle class="ring" cx="17" cy="17" r="15" fill="none" stroke="#1a1915" stroke-width="2.5" />
     <circle class="ring" cx="17" cy="17" r="9" fill="none" stroke="#1a1915" stroke-width="1.5" stroke-dasharray="2 3" />
@@ -310,7 +313,7 @@ function IncidentDialog({ uid, incident, warning, o, fleet }) {
         html`<ul class="tape">${incident.notes.map(n => html`<li><span class="muted">${exactTime(n.ts)}</span> ${tag(n.action, n.action === "ack" ? "ack" : "")} <span>${n.note}</span></li>`)}</ul>` :
         html`<p class="muted">No notes yet.</p>`}</div>`,
       html`<div id="incident-action"><${ActionForm} key=${uid} target="uid" acknowledged=${incident.acknowledged}
-        canOperate=${o.can_operate} uid=${uid} onDone=${refresh} /></div>`,
+        access=${o} uid=${uid} onDone=${refresh} /></div>`,
       html`<div id="incident-extra">${incident.events.length ? html`<h2>Related events</h2>` : null}
         ${incident.events.map(e => html`<p>${exactTime(e.ts)} · ${e.source} · ${e.event} ${e.detail}</p>`)}
         <h2>Log evidence</h2>
@@ -325,8 +328,6 @@ function App() {
   const modal = Boolean(S.modalUID && S.incident) || S.palette || S.help;
   const goto = v => { location.hash = v; };
   const closeOverlays = () => { S.palette = S.help = false; paint(); };
-  const inviteButton = html`<button class="primary" data-invite aria-haspopup="dialog" hidden=${!o?.can_invite}
-    onClick=${() => invite.open()}><span aria-hidden="true">+</span> Add nodes</button>`;
   return html`
 <${Header} o=${o} fleet=${fleet} />
 <nav inert=${modal}>${VIEWS.map(([v, label]) => html`<button data-v=${v} class=${v === view ? "on" : ""} onClick=${() => goto(v)}>${label}</button>`)}</nav>
@@ -344,9 +345,8 @@ function App() {
     onFilter=${v => { S.filter = v; paint(); }} onPage=${step => { S.offset += step * PAGE_SIZE; refresh(); }}
     onHours=${v => { S.histHours = v; S.offset = 0; refresh(); }} />
   <section id="v-fleet" class=${view === "fleet" ? "on" : ""}>
-    <div class="title-row"><h2>Sites & nodes</h2>${inviteButton}</div>
-    ${view === "fleet" ? html`<${NodeUpdates} data=${S.updates} onDone=${refresh} />` : null}
-    <div id="fleet-full">${view === "fleet" && o ? html`<${FleetView} fleet=${fleet} />` : null}</div>
+    ${view === "fleet" && o ? html`<${FleetView} overview=${o} updates=${S.updates}
+      onInvite=${() => invite.open()} onDone=${refresh} />` : null}
   </section>
   <${WifiSection} on=${view === "wifi"} fleet=${fleet} target=${S.node} hours=${S.wifiHours} data=${S.wifi}
     onNode=${v => goto(v ? "wifi=" + encodeURIComponent(v) : "wifi")}

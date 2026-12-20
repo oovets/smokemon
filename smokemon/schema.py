@@ -292,7 +292,13 @@ def init_hub(conn: sqlite3.Connection) -> None:
         # A single durable slot per updater, independent of telemetry retention.
         "CREATE TABLE IF NOT EXISTS node_updates ("
         "node TEXT PRIMARY KEY, kind TEXT NOT NULL, current_sha TEXT NOT NULL, seen REAL NOT NULL, "
-        "job TEXT, target TEXT, state TEXT, started REAL, requested REAL, requested_by TEXT) WITHOUT ROWID;")
+        "job TEXT, target TEXT, state TEXT, started REAL, requested REAL, requested_by TEXT) WITHOUT ROWID;"
+        # One row per operator edit. Heartbeats and enrollment defaults stay untouched.
+        "CREATE TABLE IF NOT EXISTS node_sites ("
+        "node TEXT NOT NULL, revision INTEGER NOT NULL, changed_at REAL NOT NULL, site TEXT, "
+        "PRIMARY KEY(node,revision)) WITHOUT ROWID;"
+        "CREATE TABLE IF NOT EXISTS operator_access ("
+        "id INTEGER PRIMARY KEY CHECK(id=1), digest BLOB, revision INTEGER NOT NULL);")
     conn.commit()
     ensure_body_columns(conn)
     # Give the planner stats so it picks the loose-index scan over a full (node,ts) scan for the

@@ -2,6 +2,7 @@
 import { clock, dur } from "./format.mjs";
 import { html, useState } from "./html.mjs";
 import { Controls, Editor, readOnly, types } from "./integrations.mjs";
+import { OperatorControl } from "./operator.mjs";
 import { link, tag } from "./ui.mjs";
 
 const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -114,6 +115,7 @@ export function RuleManager({ data, fleet, onDone }) {
   const targets = new Map(data.integrations.filter(t => t.id).map(t => [t.id, t]));
   return html`<div id="alert-rules">
     <div class="flex"><h3>Alert rules</h3><span class="spacer"></span><a href="#integrations">Integrations</a>
+      <${OperatorControl} data=${data} onDone=${onDone} />
       ${reason || edit || !targets.size ? null : html`<button class="primary" onClick=${() => open("save")}>+ Add rule</button>`}
     </div>
     ${reason ? html`<p class="notice">${reason}</p>` : null}

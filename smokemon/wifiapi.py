@@ -181,8 +181,8 @@ def _pct(n, total):
     return round(100 * min(n, total) / total, 1) if total else None
 
 
-def _rank_sites(conn, since, now):
-    """One bounded range scan, grouping by the site recorded at measurement time."""
+def _rank_sites(conn, since, now, snapshot):
+    """Apply hub assignments to the full window, otherwise keep each reported site."""
     if "wifi_json" not in query._heartbeat_cols(conn):
         return []
     groups = {}
@@ -200,7 +200,8 @@ def _rank_sites(conn, since, now):
                     or (bool(route) and _both_lossy(gateway, external)))
         if median is None and not affected:
             continue
-        key = site or node
+        override = snapshot.get(node, {}).get("site_override")
+        key = (site if override is None else override) or node
         if key not in groups:
             groups[key] = dict(site=key, nodes=set(), windows=0, bad=0, weak=0, samples=0, disconnects=0, roams=0)
         g = groups[key]
@@ -221,10 +222,11 @@ def _rank_sites(conn, since, now):
 def overview(conn, now=None):
     now = time.time() if now is None else now
     since = now - 86400
-    rows = [_row(s) for s in hubapi._snapshot(conn, now).values()]
+    snapshot = hubapi._snapshot(conn, now)
+    rows = [_row(s) for s in snapshot.values()]
     order = {"poor": 0, "fair": 1, "unknown": 2, "good": 3}
     rows.sort(key=lambda r: (r["mode"] != "wifi", order[r["quality"]], r["rssi"] or 0, r["node"]))
-    return {"now": now, "since": since, "nodes": rows, "sites": _rank_sites(conn, since, now)}
+    return {"now": now, "since": since, "nodes": rows, "sites": _rank_sites(conn, since, now, snapshot)}
 
 
 def _events(w, since, now):

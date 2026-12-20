@@ -22,8 +22,10 @@ from . import (
     hubapi,
     integrations,
     notify,
+    operators,
     routing,
     schema,
+    sites,
     storage,
     triage,
     updates,
@@ -258,8 +260,11 @@ def _cached(key: str, producer, ttl: float | None = None):
             hit = _resp_cache.get(key)  # another thread may have refreshed while we waited
             if hit and time.time() - hit[0] < ttl:
                 return hit[1]
+            epoch = _settings_epoch
         val = producer()
         with _resp_meta_lock:
+            if epoch != _settings_epoch:
+                return val  # don't repopulate the cache with a pre-edit snapshot
             _resp_cache[key] = (time.time(), val)
             _resp_cache.move_to_end(key)
             _evict_locked()
@@ -322,22 +327,32 @@ class Handler(BaseHTTPRequestHandler):
         return (enroll.allowed_address(self.client_address[0]) and _ingest_secret() is not None
                 and enroll.enabled(config.PUBLIC_URL, config.ENROLL_ARCHIVE))
 
-    def _invite_origin(self) -> str | None:
-        # All viewers on an enabled private dashboard can create grants. Check
-        # the configured Host independently of Origin to exclude DNS rebinding.
+    def _dashboard_origin(self):
+        # Check the configured Host independently of Origin to exclude DNS rebinding.
         hosts = self.headers.get_all("Host", [])
-        if len(hosts) != 1 or not config.WEB_INVITE_ORIGINS or not self._install_enabled():
+        if len(hosts) != 1 or not config.WEB_INVITE_ORIGINS:
             return None
         origin = "http://" + hosts[0].lower()
         return origin if origin in config.WEB_INVITE_ORIGINS else None
 
-    def _update_origin(self):
+    def _invite_origin(self):
+        return self._dashboard_origin() if self._install_enabled() else None
+
+    def _direct_admin(self, addresses):
         # Direct tailnet connections only. A reverse proxy must never confer
         # its own administrator privilege on the clients behind it.
-        if (self.client_address[0] not in config.UPDATE_ADMINS
-                or any(name in self.headers for name in ("Forwarded", "X-Forwarded-For", "X-Real-IP"))):
+        return (self.client_address[0] in addresses
+                and not any(name in self.headers for name in ("Forwarded", "X-Forwarded-For", "X-Real-IP")))
+
+    def _update_origin(self):
+        return self._invite_origin() if self._direct_admin(config.UPDATE_ADMINS) else None
+
+    def _operator_origin(self):
+        if (not self._direct_admin(config.OPERATOR_ADMINS)
+                or not enroll.allowed_address(self.client_address[0])
+                or not enroll.allowed_address(self.connection.getsockname()[0])):
             return None
-        return self._invite_origin()
+        return self._dashboard_origin()
 
     def _do_get(self) -> None:
         """Read-only S2/S3 surfaces. Reads go through a dedicated read-only connection under
@@ -410,8 +425,12 @@ class Handler(BaseHTTPRequestHandler):
                     # A moment in the past: rebuilt from the transition log and heartbeats up to
                     # `at`. Whole seconds keep the cache keys few; a past view does not change.
                     data = _cached(f"overview@{at}", lambda: _ro_call(lambda c: hubapi.overview(c, at, replay=True)), ttl=60)
-                return self._send(200, {**data, "can_operate": bool(config.OPERATOR_TOKEN),
-                                        "can_invite": self._invite_origin() is not None})
+                # Permissions belong to this client, never to the shared cached snapshot.
+                device = self._operator_origin() is not None
+                reply = {**data, **_ro_call(lambda c: operators.status(c, device)),
+                         "can_invite": self._invite_origin() is not None,
+                         "can_edit_sites": at is None and self._update_origin() is not None}
+                return self._send_bytes(200, json.dumps(reply).encode(), "application/json")
             if u.path == "/api/trends":
                 node = qs.get("node",[""])[0]
                 if not node:
@@ -459,7 +478,8 @@ class Handler(BaseHTTPRequestHandler):
                 with _read_lock:
                     return self._send(200, hubapi.inventory(_ro_conn))
             if u.path == "/api/integrations":
-                data = _ro_call(integrations.view)
+                device = self._operator_origin() is not None
+                data = _ro_call(lambda c: {**integrations.view(c), **operators.status(c, device)})
                 return self._write(200, json.dumps(data).encode(), "application/json", no_store=True)
             if u.path == "/api/alerts":
                 data = _cached("alerts", lambda: _ro_call(hubapi.alerts_view), ttl=10.0)
@@ -522,6 +542,50 @@ class Handler(BaseHTTPRequestHandler):
                    "uses": uses, "minutes": minutes, "site": site}
         self._write(200, json.dumps(payload).encode(), "application/json", no_store=True)
 
+    def _dashboard_json(self, limit):
+        """Bound administrative requests and reject ambiguous framing before parsing JSON."""
+        if (self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers
+                or len(self.headers.get_all("Content-Length", [])) != 1
+                or len(self.headers.get_all("Content-Type", [])) != 1):
+            raise ValueError
+        length = int(self.headers["Content-Length"])
+        if not 0 < length <= limit:
+            raise OverflowError
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError
+        return json.loads(raw)
+
+    def _edit_sites(self):
+        global _settings_epoch
+        origin = self._update_origin()
+        if (not origin or self.headers.get_all("Origin") != [origin]
+                or self.headers.get_all("X-Smokemon-Action") != ["sites"]):
+            return self._send(403, {"error": "Use the dashboard on an authorized device."})
+        try:
+            data = self._dashboard_json(512 * 1024)
+            with _lock:
+                changed = sites.save(_conn, data, history_s=_MAX_HOURS * 3600)
+                if changed:
+                    with _resp_meta_lock:
+                        _settings_epoch += 1  # site changes can affect alert routing
+                        _resp_cache.clear()
+        except OverflowError:
+            return self._send(413, {"error": "Invalid site request length."})
+        except sites.Conflict:
+            return self._send(409, {"error": "Sites changed elsewhere. Reopen the editor and try again."})
+        except KeyError:
+            return self._send(404, {"error": "Unknown node. Refresh and try again."})
+        except (ValueError, RecursionError):
+            return self._send(400, {"error": "Check the nodes and site names (up to 80 characters)."})
+        except Exception as exc:
+            core.log(f"Site edit failed ({type(exc).__name__})")
+            return self._send(503, {"error": "Could not save sites. Try again."})
+        if changed:
+            core.log(f"Site assignments changed by {self.client_address[0]} (count={changed})")
+        reply = {"ok": True, "changed": changed}
+        return self._send_bytes(200, json.dumps(reply).encode(), "application/json")
+
     def _update_request(self, poll):
         if not enroll.updates_enabled() or not self._install_enabled():
             return self._send(404, {"error": "Updates are disabled."})
@@ -568,13 +632,30 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(503, {"error": "Could not check the update. Try again."})
         return self._write(200, json.dumps(reply).encode(), "application/json", no_store=True)
 
+    def _operator_token(self):
+        origin = self._operator_origin()
+        if (not origin or config.OPERATOR_TOKEN or self.headers.get_all("Origin") != [origin]
+                or self.headers.get_all("X-Smokemon-Action") != ["operator-token"]):
+            return self._send(403, {"error": "Operator setup is unavailable on this device."})
+        try:
+            data = self._dashboard_json(1024)
+            with _lock:
+                token = operators.change(_conn, data)
+        except OverflowError:
+            return self._send(413, {"error": "Invalid request length."})
+        except operators.Conflict:
+            return self._send(409, {"error": "Operator access changed. Reopen this dialog and try again."})
+        except (ValueError, RecursionError):
+            return self._send(400, {"error": "Invalid operator request."})
+        except Exception as exc:
+            core.log(f"Operator setup failed ({type(exc).__name__})")
+            return self._send(503, {"error": "Could not change operator access."})
+        core.log(f"Operator token action {data['action']} by {self.client_address[0]}")
+        reply = {"ok": True, "token": token} if token else {"ok": True}
+        return self._send_bytes(200, json.dumps(reply).encode(), "application/json")
+
     def _manage_notifications(self, rules):
         global _settings_epoch
-        if not config.OPERATOR_TOKEN:
-            return self._send(403, {"error": "Operator actions are disabled."})
-        auth = self.headers.get_all("Authorization", [])
-        if len(auth) != 1 or not hmac.compare_digest(auth[0].encode(), ("Bearer " + config.OPERATOR_TOKEN).encode()):
-            return self._send(401, {"error": "Operator token rejected."})
         if (self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers
                 or len(self.headers.get_all("Content-Length", [])) != 1):
             return self._send(400, {"error": "Expected a JSON request."})
@@ -606,6 +687,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     target_id = routing.integer(data.get("id"), 0, 2**63 - 1)
                     with _lock:
+                        operators.authorize(_conn, self.headers)
                         target = integrations.directory(_conn).get(target_id)
                         if target is None:
                             raise routing.Invalid("Unknown integration.")
@@ -619,10 +701,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 change = integrations.change_rule if rules else integrations.change_target
                 with _lock:
+                    operators.authorize(_conn, self.headers)
                     saved_id = change(_conn, data)
                     _settings_epoch += 1
                 reply = {"ok": True, "id": saved_id}
                 _clear_alert_cache()
+        except operators.Denied as e:
+            return self._send(e.status, {"error": str(e)})
         except routing.Invalid as e:
             return self._send(400, {"error": str(e)})
         except (ValueError, TypeError, RecursionError, OverflowError):
@@ -635,6 +720,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _do_post(self) -> None:
         u = urlparse(self.path)
+        if self.path == "/api/operator-token":
+            return self._operator_token()
+        if self.path in ("/api/integrations", "/api/alert-rules") or u.path == "/api/actions":
+            try:
+                _ro_call(lambda c: operators.authorize(c, self.headers))
+            except operators.Denied as e:
+                return self._send(e.status, {"error": str(e)})
+        if self.path == "/api/sites":
+            return self._edit_sites()
         if self.path in ("/api/integrations", "/api/alert-rules"):
             return self._manage_notifications(rules=self.path == "/api/alert-rules")
         if self.path in ("/api/updates", "/api/updates/poll"):
@@ -660,12 +754,6 @@ class Handler(BaseHTTPRequestHandler):
                 # No credentials or raw input in logs.
                 return self._send(503, {"error": "enrollment unavailable"})
         if u.path == "/api/actions":
-            token = config.OPERATOR_TOKEN
-            if not token:
-                return self._send(403,{"error":"operator actions disabled"})
-            supplied = self.headers.get("Authorization","").encode()
-            if not hmac.compare_digest(supplied, ("Bearer "+token).encode()):
-                return self._send(401,{"error":"operator token rejected"})
             try:
                 length = int(self.headers.get("Content-Length","0"))
                 if not 0 < length <= 16384:
@@ -675,10 +763,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400,{"error":"invalid action, target or note"})
             try:
                 with _lock:
+                    operators.authorize(_conn, self.headers)
                     data = triage.record(_conn,payload)
                 with _resp_meta_lock:
                     _resp_cache.clear()
                 return self._send(200,data)
+            except operators.Denied as e:
+                return self._send(e.status, {"error": str(e)})
             except ValueError as e:
                 # triage's own messages are written for the operator ("unknown node", ...).
                 return self._send(400,{"error":str(e) or "invalid action, target or note"})

@@ -3,14 +3,17 @@
 import { actionState } from "./actions.mjs";
 import { clock, exactTime } from "./format.mjs";
 import { html, useEffect, useRef, useState } from "./html.mjs";
+import { OperatorControl, operatorAccess } from "./operator.mjs";
 import { tag } from "./ui.mjs";
 
 export const types = {slack: "Slack", teams: "Microsoft Teams", discord: "Discord", ntfy: "ntfy",
   telegram: "Telegram", email: "Email", generic: "JSON webhook", pagerduty: "PagerDuty"};
 
 export function readOnly(data) {
-  if (!data.can_operate) return "To manage notifications, set SMOKEMON_OPERATOR_TOKEN on the hub and restart the service.";
-  if (!window.isSecureContext) return "Open the dashboard over HTTPS or loopback to manage notifications.";
+  if (!data.can_operate) return data.can_manage_operator && operatorAccess(data) ?
+    "Create an operator token to manage integrations and alert rules." :
+    "Ask a hub administrator to enable operator access to manage notifications.";
+  if (!operatorAccess(data)) return "Use HTTPS, loopback or an authorized device to manage notifications.";
   return "";
 }
 
@@ -151,6 +154,7 @@ function Manager({ data, onDone }) {
   const close = msg => { setEdit(null); setMessage(msg); };
   return html`<div id="integrations">
     <div class="title-row"><h2>Integrations</h2><div class="actions"><a href="#alerts">Alert rules</a>
+      <${OperatorControl} data=${data} onDone=${onDone} />
       ${reason || edit ? null : html`<button class="primary" onClick=${() => open("save")}>+ Add integration</button>`}
     </div></div>
     ${reason ? html`<p class="notice">${reason}</p>` : null}

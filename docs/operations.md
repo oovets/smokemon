@@ -37,14 +37,26 @@ smoke incidents --node camera-07
 
 Omit the hub URL and key for a standalone node. Give each node a **globally unique**
 name. The site label groups its reports with related nodes. It does not change the
-node's identity. Update `SMOKEMON_SITE` in the node's environment to move it to
-another site, then restart the agent.
+node's identity. The node reports its local `SMOKEMON_SITE` setting.
+An administrator can override it on the hub at **Sites & nodes → Edit site**
+without restarting the agent.
+
+For several stores, leave **Site** empty in **+ Add nodes**. Run the same
+command on each machine while the code is valid. Give each a unique hostname.
+In **Sites & nodes → Manage sites**, select **Unassigned only**, enter or
+select the stores and **Save changes**. You can also search by node or site.
+The hub saves all edited rows together, including rows hidden by a filter.
+
+Site assignments apply to incident grouping, alert rules and their preview,
+and the full 24-hour Wi-Fi ranking. Replay shows the assignment in effect
+at the selected time. **Clear** keeps the node unassigned even if it reports
+a site. **Use reported** restores the local setting and groups Wi-Fi
+measurements by the site each heartbeat reported.
 
 ### Monitoring store Wi-Fi
 
-Set **Site** to the store name on **Add nodes**. Use one command for nodes
-in the same store and a unique hostname per machine. When Site is empty the
-ranking uses the node name. New installations from a 0.20 hub include the
+When Site is empty the ranking uses the node name.
+New installations from a 0.20 hub include the
 Wi-Fi collector. For existing installations update the hub first, then the
 node archive. Earlier reports remain readable with gaps in radio history.
 

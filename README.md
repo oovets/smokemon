@@ -51,7 +51,8 @@ for setup, delivery behaviour and credential backups.
 
 1. **Check coverage.** Overview identifies silent nodes, missing probe results
    and dropped signals. A silent probe leaves the outcome unknown.
-2. **Compare sites.** Set `SMOKEMON_SITE` on each node. A common ping target
+2. **Compare sites.** Assign nodes under **Sites & nodes → Manage sites**
+   on an authorized device or set `SMOKEMON_SITE` locally. A common ping target
    failing on several nodes at a site appears as one problem. Individual
    incident IDs remain available under related incidents.
 3. **Check the evidence.** The detail view shows the incident timeline,

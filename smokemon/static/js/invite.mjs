@@ -127,7 +127,9 @@ export class InviteDialog extends Component {
     <div class="wide muted">Use one command for a group of Linux machines running systemd and Tailscale. Each node gets its own key.</div>
     <label>Node limit<input type="number" name="uses" min="1" max="100" defaultValue="10" required autofocus /></label>
     <label>Valid for <small>(minutes)</small><input type="number" name="minutes" min="1" max="1440" defaultValue="60" required /></label>
-    <label class="wide">Site <small>(optional)</small><input name="site" maxlength="80" placeholder="e.g. Stockholm" /></label>
+    <label class="wide">Site <small>(optional)</small><input name="site" maxlength="80" placeholder="e.g. Stockholm" />
+      <small>Installing across stores? Leave this blank. An admin can assign sites later in Sites & nodes.</small>
+    </label>
     <div id="invite-error" class="wide bad" role="alert"></div>
     <div class="actions wide"><button id="invite-generate" class="primary">Generate command</button></div>
   </form>

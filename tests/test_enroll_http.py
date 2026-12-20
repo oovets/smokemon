@@ -384,3 +384,54 @@ def test_wifi_backfill_survives_failed_delivery_and_has_no_duplicates(request_hu
     assert detail["row"]["quality"] == "good"
     assert detail["events"][0]["gap_s"] == 300
     assert [e["kind"] for e in detail["events"]] == ["reconnect", "disconnect"]
+
+
+def test_sites_have_separate_permissions_from_invites_and_refresh_cached_views(request_hub, seed, monkeypatch):
+    from collections import OrderedDict
+
+    monkeypatch.setattr(config, "HUB_CACHE_TTL_S", 60)
+    monkeypatch.setattr(hub, "_resp_cache", OrderedDict())
+    monkeypatch.setattr(hub, "_resp_cache_locks", {})
+    monkeypatch.setattr(hub, "_settings_epoch", 0)
+    monkeypatch.setattr(config, "WEB_INVITE_ORIGINS", {config.PUBLIC_URL})
+    monkeypatch.setattr(config, "UPDATE_ADMINS", set())
+    monkeypatch.setattr(config, "OPERATOR_TOKEN", "")
+    seed.heartbeat("till", time.time() - 150, site="Default")
+    headers = {"Origin": config.PUBLIC_URL, "X-Smokemon-Action": "sites"}
+    row = {"node": "till", "site": "Täby", "revision": 0}
+    payload = {"changes": [row]}
+    guest = json.loads(request_hub("/api/overview")[1])
+    assert guest["can_invite"] and not guest["can_edit_sites"]
+    assert request_hub("/api/sites", payload, headers)[0] == 403
+    monkeypatch.setattr(config, "UPDATE_ADMINS", {"127.0.0.1"})
+    assert json.loads(request_hub("/api/overview")[1])["can_edit_sites"]
+    at = int(time.time()) - 90
+    assert not json.loads(request_hub(f"/api/overview?at={at}")[1])["can_edit_sites"]
+    for bad in ({"Origin": "http://other"}, {"Host": "other"}, {"X-Smokemon-Action": "invite"},
+                {"Forwarded": "for=127.0.0.1"}, {"X-Real-IP": "127.0.0.1"}, {"X-Forwarded-For": "127.0.0.1"}):
+        assert request_hub("/api/sites", payload, headers | bad)[0] == 403
+    assert request_hub("/api/sites?change", payload, headers)[0] == 404
+    assert request_hub("/api/sites", payload, headers | {"Content-Type": "text/plain"})[0] == 400
+    assert request_hub("/api/sites", {"changes": []}, headers)[0] == 400
+    assert request_hub("/api/sites", {"changes": [row | {"node": "ghost"}]}, headers)[0] == 404
+    assert hub._settings_epoch == 0
+
+    def labels():
+        return [json.loads(request_hub(path)[1])[key][0]["site"] for path, key in
+                [("/api/overview", "fleet"), ("/api/fleet", "fleet"), ("/api/wifi", "nodes")]]
+
+    assert labels() == ["Default"] * 3
+
+    def save_during_read():
+        status, body, response = request_hub("/api/sites", payload, headers, include_headers=True)
+        assert status == 200 and json.loads(body) == {"ok": True, "changed": 1}
+        assert response["Cache-Control"] == "no-store"
+        return "old"
+
+    assert hub._cached("in-flight", save_during_read) == "old"
+    assert hub._cached("in-flight", lambda: "fresh") == "fresh"
+    assert hub._settings_epoch == 1
+    assert request_hub("/api/sites", payload, headers)[0] == 409
+    assert labels() == ["Täby"] * 3
+    monkeypatch.setattr(config, "UPDATE_ADMINS", set())
+    assert not json.loads(request_hub("/api/overview")[1])["can_edit_sites"]

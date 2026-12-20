@@ -133,6 +133,15 @@ a root shell or authenticate with `sudo -v` first in the same terminal.
 Closing the dialog clears its contents. The code remains valid until its
 deadline or usage limit. Generating another command preserves existing ones.
 
+**For a rollout across stores**, leave **Site** empty and reuse the command
+within that limit. On an [administrator device](#update-all-nodes-from-the-dashboard),
+open **Sites & nodes → Manage sites** after the nodes appear. Filter by
+**Unassigned only**, enter or select a store for each node and choose **Save changes**.
+For a single node use **Edit site** on its card. The hub remembers assignments
+across reports and restarts. **Clear** leaves a node unassigned.
+**Use reported** follows the node's own site again. Neither action requires
+reinstalling the agent or issuing another code.
+
 **For a hidden prompt instead**, run `sudo smoke-invite` on the hub.
 Both methods default to ten nodes within 60 minutes. For a smaller group
 with a site label, run `sudo smoke-invite --uses 5 --minutes 30 --site west`.
@@ -173,7 +182,8 @@ publishing it. A change to Git alone has no effect on a running fleet.
 
 Enable the private dashboard installer and its exact origins above. Add the
 Tailscale IPv4 addresses of trusted administrator devices to the hub environment
-and restart the hub. Each listed device can authorize an update in one click.
+and restart the hub. Each listed device can authorize an update in one click
+and edit site assignments, which affect alert routing.
 Use direct connections. Keep proxies and shared devices off this list.
 
 ```text
@@ -340,9 +350,10 @@ hub (smokemon.hub)
   SMOKEMON_PUBLIC_URL      base URL for incident links in alerts (optional)
   SMOKEMON_ENROLL_ARCHIVE  absolute .pyz path to enable group enrollment (off by default)
   SMOKEMON_WEB_INVITE_ORIGINS  comma-separated private dashboard origins for issuing codes (default empty)
-  SMOKEMON_UPDATE_ADMINS   direct Tailscale IPv4 addresses for Update all nodes (default empty)
+  SMOKEMON_UPDATE_ADMINS   direct Tailscale IPv4 addresses for fleet updates and site edits (default empty)
   SMOKEMON_UPDATE_LEGACY   shared-key node=source-ip pairs, comma separated (default empty)
-  SMOKEMON_OPERATOR_TOKEN  separate secret for operator actions (unset disables actions)
+  SMOKEMON_OPERATOR_TOKEN  optional operator credential managed outside the dashboard
+  SMOKEMON_OPERATOR_ADMINS direct Tailscale IPv4 devices for dashboard token setup (default empty)
   SMOKEMON_HUB_PORT        port                   (default 8765)
   SMOKEMON_HUB_SECRET      shared secret          (must match the nodes)
   SMOKEMON_HUB_MAX_BODY    max POST bytes         (default 64 MiB)
@@ -454,10 +465,33 @@ python -m smokemon.notify    alert on the last hour's incidents (for a timer)
 # Alert rules and integrations
 
 Configure notifications on the hub. Nodes need no credentials or software changes.
-Set a separate `SMOKEMON_OPERATOR_TOKEN` in the hub service environment, restart
-`smokemon-hub.service` and open the dashboard over HTTPS or loopback. Set
-`SMOKEMON_PUBLIC_URL` to the base address operators use for incident and node links.
-The hub can stay on a private network.
+Set `SMOKEMON_PUBLIC_URL` to the base address operators use for incident and node links.
+
+On a private hub, an administrator can enable token management once by setting
+the exact dashboard origins and trusted device addresses in the hub service
+environment and restarting `smokemon-hub.service`. For example, a hub reachable
+at `monitor` with one trusted operator device can use the following settings.
+
+```text
+SMOKEMON_WEB_INVITE_ORIGINS=http://monitor:8765,http://100.80.90.10:8765
+SMOKEMON_OPERATOR_ADMINS=100.80.90.11
+```
+
+Only list dedicated devices that connect directly over Tailscale. Anyone using
+one can replace the token. Never list a proxy. The origins also enable web
+invitations for all viewers when the private installer is configured.
+
+From a listed device open **Integrations** or **Alerts** and select
+**Create operator token → Create token**. Use **Copy token**, save the value
+in a password manager and select **Done**. The dialog closes after one minute.
+The token starts working immediately. **Manage token** lets an administrator
+replace a lost token or disable access. Either action invalidates the previous
+token and leaves existing notification delivery running.
+
+Alternatively, set `SMOKEMON_OPERATOR_TOKEN` in the service environment and
+restart the hub. This takes precedence over a dashboard token and locks
+dashboard management. Use HTTPS or loopback for token entry outside the
+explicitly authorized direct Tailscale connection.
 
 1. Choose **Integrations → Add integration**. For Slack, create an
    [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)
@@ -541,8 +575,10 @@ The hub listens on 8765/tcp. Writes go to `POST /ingest` with the `X-Smokemon-Ke
 | `GET /health` | `{"ok": true, ...}` |
 | `GET /metrics` | prometheus / openmetrics |
 | `GET /api/wifi` | Wi-Fi fleet and 24-hour site ranking. Add `?node=NAME&hours=168` for one node's history (24, 168 or 720 hours). |
+| `POST /api/sites` | Save site assignments from an authorized dashboard. Send `changes` with `node`, `site` and the last seen `site_revision` as `revision`. A stale revision rejects the whole batch with 409. |
 | `GET /api/alerts` | Tracked alerts, delivery status and maintenance windows |
 | `GET /api/integrations` | Public destination metadata, rules and delivery history |
+| `POST /api/operator-token` | Direct operator administrator only. Create, replace or disable the dashboard credential. |
 | `POST /api/integrations` | Operator actions `save`, `enabled`, `delete`, `test` |
 | `POST /api/alert-rules` | Operator actions `save`, `enabled`, `delete`, `preview` |
 | `GET /api/*` | `overview` `storage` `trends` `nodes` `fleet` `incidents` `incident` `density` `logs` `inventory` `hub-health` `cost` `ingest-rate` |
@@ -557,8 +593,8 @@ incidents. To preserve those digest filters, choose 2, 3 or 4 respectively.
 The hub's existing 1 to 4 scale is unchanged. Review this shared setting
 before enabling either delivery path.
 
-Operator actions are disabled by default. To enable them, configure
-`SMOKEMON_OPERATOR_TOKEN` separately from the ingest secret and restart the hub.
+Operator actions are disabled by default. Use a separate
+[operator token](#alert-rules-and-integrations) for these actions.
 Serve the dashboard over a trusted encrypted connection. `POST /api/actions` requires
 `Authorization: Bearer TOKEN`. An incident UID supports `ack`, `unack`, `comment`
 and `cause` actions. A `maintenance` action takes a node name and up to 10,080

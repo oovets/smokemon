@@ -329,6 +329,8 @@ WEB_INVITE_ORIGINS = frozenset(s.lower().rstrip("/") for s in _list("SMOKEMON_WE
 UPDATE_ADMINS = frozenset(_list("SMOKEMON_UPDATE_ADMINS", ""))
 UPDATE_LEGACY = frozenset(_list("SMOKEMON_UPDATE_LEGACY", ""))  # node=address for shared-key installations
 OPERATOR_TOKEN = os.environ.get("SMOKEMON_OPERATOR_TOKEN", "")
+# Separate opt-in for devices allowed to create and replace the dashboard credential.
+OPERATOR_ADMINS = frozenset(_list("SMOKEMON_OPERATOR_ADMINS", ""))
 
 # Retention / pruning of the node DB (run `python -m smokemon.prune`, e.g. from a daily timer).
 # Rows older than RETENTION_DAYS are deleted, but only once they have been shipped (id <=
