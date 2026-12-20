@@ -92,11 +92,35 @@ export function nodeTile(n) {
   </article>`;
 }
 
-/** Sites & nodes tab body. */
+/** Short note under a detector ring: open count, silence, or quiet. */
+function detectorNote(n) {
+  if (n.state === "dead") return "silent";
+  if (n.liveness !== "live") return n.state + (n.age_s != null ? " · " + dur(n.age_s) : "");
+  if (n.open_incidents) return n.open_incidents + " open";
+  return n.state === "ok" ? "quiet" : n.state;
+}
+
+/** One node as a detector ring with a status light, linking to its incidents. */
+export function detector(n) {
+  return html`<a class=${"detector s-" + n.state} key=${n.node} href=${"#node=" + encodeURIComponent(n.node)}
+    title=${n.node + " · " + n.state + (n.heartbeat ? " · last heartbeat " + clock(n.heartbeat.ts) : "")}>
+    <span class="ring"><i></i></span><span class="name">${n.node}</span><span class="note">${detectorNote(n)}</span></a>`;
+}
+
+/** Sites & nodes tab body: per site, a strip of detectors and then the node cards. */
 export function FleetView({ fleet }) {
   const sites = bySite(fleet);
   if (!sites.length) return "Waiting for the first heartbeat.";
-  return sites.map(([site, nodes]) => html`
-    <h3 class="site">${site || "Unassigned"} ${tag(nodes.length)}</h3>
-    <div class="fleet">${nodes.map(nodeTile)}</div>`);
+  return sites.map(([site, nodes]) => {
+    const alarms = nodes.filter(n => n.state === "critical").length;
+    const silent = nodes.filter(n => n.liveness !== "live").length;
+    return html`<div class="site-plan">
+      <h3 class="site">${site || "Unassigned"} ${tag(nodes.length)}<span class="count">${joined([
+        alarms && html`<span class="bad">${alarms} in alarm</span>`,
+        silent && html`<span class="warn">${silent} not reporting</span>`,
+        !alarms && !silent && html`<span class="ok">all quiet</span>`], " · ")}</span></h3>
+      <div class="detectors">${nodes.map(detector)}</div>
+    </div>
+    <div class="fleet">${nodes.map(nodeTile)}</div>`;
+  });
 }

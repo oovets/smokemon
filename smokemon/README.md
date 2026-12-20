@@ -122,9 +122,15 @@ vendored unmodified in `static/vendor/` by `scripts/vendor-preact.sh`; nothing
 is installed at runtime. One module per tab (`overview.mjs`, `incidents.mjs`,
 `trends.mjs` and so on); `incident.mjs` and `fleet.mjs` hold pure render
 functions that tests run under Node (`tests/dashboard_js.py`). The page is sent
-with a Content-Security-Policy that allows only same-origin scripts and styles,
+with a Content-Security-Policy that allows only same-origin scripts, styles and fonts,
 so `dashboard.html` must not contain inline `<script>`, `<style>` or `style=`.
 Styles that modules set on elements go through the DOM and are allowed.
+
+The look is a chart recorder: paper and ink, one signal colour for alarms, figures
+on a dark instrument readout and measurements on graph paper. Colours and type
+are CSS custom properties at the top of `dashboard.css`. The fonts (Archivo,
+IBM Plex Sans and Mono, all OFL) are self-hosted in `static/fonts/` by
+`scripts/vendor-fonts.sh`, so the page needs no internet access.
 
 For a first investigation, start with `smoke doctor`, then use
 `smoke incidents --scope active` and `smoke incident UID`.

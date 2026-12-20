@@ -319,11 +319,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._write(200, hubapi.dashboard_html().encode(), "text/html; charset=utf-8",
                                    extra={"Content-Security-Policy": hubapi.DASHBOARD_CSP}, no_store=True)
             if u.path.startswith("/static/"):
-                # The dashboard's modules and stylesheet. hubapi.static_asset() allows only .mjs
-                # and .css names inside smokemon/static/, so nothing else there is reachable.
+                # The dashboard's modules, stylesheet and fonts. hubapi.static_asset() allows only
+                # .mjs, .css and .woff2 names inside smokemon/static/, so nothing else is reachable.
                 asset = hubapi.static_asset(u.path[len("/static/"):])
                 if asset is None:
                     return self._send(404, {"error": "not found"})
+                if asset[1] == "font/woff2":
+                    # Fonts only change with scripts/vendor-fonts.sh; let the browser keep them
+                    # for a day instead of refetching ~170 kB on every page load.
+                    return self._write(200, asset[0], asset[1], extra={
+                        "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"})
                 return self._send_bytes(200, asset[0], asset[1], {"X-Content-Type-Options": "nosniff"})
             if u.path in ("/favicon.svg", "/favicon.ico"):  # tab icon = the header sparkline; no more 404
                 return self._send_bytes(200, hubapi.FAVICON_SVG, "image/svg+xml")

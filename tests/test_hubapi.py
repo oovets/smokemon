@@ -310,7 +310,7 @@ def test_dashboard_html_missing_asset_degrades_to_a_message(monkeypatch):
 
 
 def test_favicon_is_an_svg():
-    assert hubapi.FAVICON_SVG.startswith(b"<svg") and b"#58a6ff" in hubapi.FAVICON_SVG
+    assert hubapi.FAVICON_SVG.startswith(b"<svg") and b"#e8461e" in hubapi.FAVICON_SVG
 
 
 def test_esc_escapes_html():

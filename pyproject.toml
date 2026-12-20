@@ -50,11 +50,11 @@ Changelog = "https://github.com/oovets/smokemon/blob/main/CHANGELOG.md"
 include = ["smokemon*"]
 
 # The dashboard is static assets read at request time: dashboard.html, its stylesheet, the
-# ES modules in static/js and the vendored Preact + htm in static/vendor. Without these the
-# wheel leaves them out and an installed hub serves a blank or "missing" page. Subdirectories
-# are not covered by "static/*", so each is listed.
+# ES modules in static/js, the vendored Preact + htm in static/vendor and the fonts in
+# static/fonts. Without these the wheel leaves them out and an installed hub serves a blank
+# or "missing" page. Subdirectories are not covered by "static/*", so each is listed.
 [tool.setuptools.package-data]
-smokemon = ["static/*", "static/js/*", "static/vendor/*"]
+smokemon = ["static/*", "static/js/*", "static/vendor/*", "static/fonts/*"]
 
 [tool.ruff]
 line-length = 120

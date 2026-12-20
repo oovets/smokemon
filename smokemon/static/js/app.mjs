@@ -129,8 +129,9 @@ function Header({ o, fleet }) {
   const trust = !o ? null : o.orphan_samples ? o.orphan_samples + " unmatched samples" :
     o.can_operate ? "Operator mode" : o.can_invite ? "Monitoring" : "Read only";
   return html`<header inert=${Boolean(S.modalUID && S.incident)}>
-  <h1><svg viewBox="0 0 24 24" width="18" height="18"><path d="M2 12h3.5l2-7 4 15 3-10 1.5 3H22"
-    fill="none" stroke="#69dac3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>smokemon</h1>
+  <h1><svg viewBox="0 0 34 34" width="32" height="32" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#1a1915" stroke-width="2.5" />
+    <circle cx="17" cy="17" r="9" fill="none" stroke="#1a1915" stroke-width="1.5" stroke-dasharray="2 3" />
+    <circle cx="17" cy="17" r="3.5" fill="#e8461e" /></svg>smokemon</h1>
   <span class=${"pill" + (o && live !== fleet.length ? " bad" : "")} id="sum-nodes">${o ? `${live}/${fleet.length} live` : "—"}</span>
   <span class="pill" id="sum-open">${o ? `${known} open` : "—"}</span>
   <span class="spacer"></span>

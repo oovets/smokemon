@@ -1,59 +1,82 @@
 // @ts-check
-// Overview tab: headline figures, monitoring gaps, the grouped problems and recurring incidents.
-import { coverage } from "./fleet.mjs";
+// Overview tab: the instrument readout, monitoring gaps, the grouped problems, the detectors
+// and recurring incidents.
+import { coverage, detector } from "./fleet.mjs";
 import { bySite, clock, value } from "./format.mjs";
 import { html } from "./html.mjs";
-import { link, stat, tag } from "./ui.mjs";
+import { joined, link, stat, tag } from "./ui.mjs";
 
 /** Nodes whose view of the world is incomplete: not fully covered, or holding unconfirmed incidents. */
 export const uncertainNodes = fleet => fleet.filter(n => n.coverage !== "ok" || n.unknown_incidents);
+
+/** Overall state for the readout: the most serious open problem, else whether coverage is complete. */
+export function fleetLevel(problems, uncertain, fleet) {
+  if (problems.some(p => p.state !== "unknown" && ["crit", "error"].includes(p.severity))) return "alarm";
+  if (problems.some(p => p.state !== "unknown")) return "warn";
+  if (problems.length || uncertain.length || !fleet.length) return "unknown";
+  return "ok";
+}
+
+const LEVEL_LABEL = {alarm: "Alarm", warn: "Warning", unknown: "Uncertain", ok: "Quiet"};
+
+function Readout({ o, fleet, uncertain }) {
+  if (!o) {
+    return html`<div class="readout"><div class="lead"><div class="status unknown"><span class="led unknown"></span>Connecting</div>
+      <div class="big">—</div></div><div id="summary" class="stats"></div></div>`;
+  }
+  const problems = o.problems;
+  const live = fleet.filter(n => n.liveness === "live").length;
+  const known = fleet.filter(n => n.liveness === "live").reduce((k, n) => k + n.open_incidents, 0);
+  const level = fleetLevel(problems, uncertain, fleet);
+  const sites = new Set(problems.map(p => p.site || "Unassigned"));
+  const big = problems.length ? `${problems.length}${o.truncated ? "+" : ""} problem${problems.length === 1 && !o.truncated ? "" : "s"}` :
+    !fleet.length ? "No nodes yet" : uncertain.length ? "Check coverage" : "All quiet";
+  const line = problems.length ? `${problems[0].finding}. ${problems[0].step}` :
+    !fleet.length ? "Waiting for the first node. Run smoke doctor on the node." :
+      uncertain.length ? `No confirmed open incidents, but ${uncertain.length} ${uncertain.length === 1 ? "node has" : "nodes have"} gaps in monitoring.` :
+        "Every reporting node is quiet. Nothing is being recorded.";
+  return html`<div class="readout">
+    <div class="lead">
+      <div class=${"status " + level}><span class=${"led " + level}></span>${LEVEL_LABEL[level]}${sites.size ? " · " + [...sites].join(", ") : ""}</div>
+      <div class="big">${big}</div>
+      <p>${line}</p>
+    </div>
+    <div id="summary" class="stats">
+      ${stat("Reporting", live + " / " + fleet.length, "Recent heartbeat")}
+      ${stat("Problems", problems.length + (o.truncated ? "+" : ""), "Grouped by onset and scope")}
+      ${stat("Open incidents", known, "On reporting nodes")}
+      ${stat("Uncertain", uncertain.length, "Nodes to verify")}
+    </div>
+  </div>`;
+}
 
 function Problem({ p }) {
   const unknown = p.state === "unknown";
   const ack = p.members.filter(m => m.acknowledged).length;
   const root = p.members.find(m => m.uid === p.uid);
-  const kind = unknown ? "unknown" : p.severity === "crit" || p.severity === "error" ? "crit" : "";
-  return html`<article class=${"case " + kind}>
-    <div class="flex">${tag(unknown ? "unconfirmed" : p.severity, unknown ? "unknown" : p.severity === "warn" ? "warn" : "err")}
+  return html`<article class=${"case" + (unknown ? " unknown" : "")}>
+    <div class="bar">${tag(unknown ? "unconfirmed" : p.severity, unknown ? "unknown" : p.severity === "warn" ? "warn" : "err")}
       <b>${p.site || "Unassigned"}</b>
-      ${p.nodes.flatMap((n, j) => j ? [" · ", link("node", n)] : [link("node", n)])}
+      <span>${joined(p.nodes.map(n => link("node", n)), " · ")}</span>
       <span class="muted">since ${clock(p.start)}</span>
       ${ack ? tag(ack + " acknowledged", "ack") : null}</div>
-    <h3>${p.finding}</h3>
-    <p class="mono">${root.signal} ${root.entity} · ${value(p.worst_value, p.unit)} worst · last change ${clock(p.last_ts)}</p>
-    <p><span class="next">Check first</span>${p.step}</p>
-    <div class="actions">${link("incident", p.uid, "View evidence →")} ${link("trend", root.node, "Trends")}</div>
-    ${p.members.length > 1 ? html`<details data-uid=${p.uid}>
-      <summary>${p.members.length} related incidents</summary>
-      ${p.members.map(m => html`<span class="member">${link("incident", m.uid, [m.node, m.signal, m.entity].join(" "))} ${m.acknowledged ? "✓" : ""}</span>`)}</details>` : null}
+    <div class="body">
+      <h3>${p.finding}</h3>
+      <p class="mono">${root.signal} ${root.entity} · ${value(p.worst_value, p.unit)} worst · last change ${clock(p.last_ts)}</p>
+      ${p.members.length > 1 ? html`<h4>${p.members.length} related incidents</h4>
+        <ul class="members">${p.members.map(m => html`<li key=${m.uid}>${link("incident", m.uid, [m.node, m.signal, m.entity].join(" "))}${m.acknowledged ? html`<span class="ackd">ACK</span>` : null}</li>`)}</ul>` : null}
+    </div>
+    <div class="check"><h4>Check first</h4><p>${p.step}</p>
+      <div class="actions">${link("incident", p.uid, "Investigate")}${link("trend", root.node, "Trends")}</div></div>
   </article>`;
 }
 
 export function OverviewSection({ on, overview, fleet, onInvite }) {
   const o = overview;
   const uncertain = uncertainNodes(fleet);
-  let body = null;
-  if (o) {
-    const live = fleet.filter(n => n.liveness === "live").length;
-    const known = fleet.filter(n => n.liveness === "live").reduce((k, n) => k + n.open_incidents, 0);
-    const problems = o.problems;
-    const empty = !fleet.length ? "Waiting for the first node. Run smoke doctor on the node." : uncertain.length ?
-      "No confirmed open incidents. Check the gaps in monitoring above." : "No open incidents on reporting nodes.";
-    body = {
-      summary: [stat("Reporting", live + " / " + fleet.length, "Recent heartbeat"),
-        stat("Problems", problems.length + (o.truncated ? "+" : ""), "Grouped by onset and scope"),
-        stat("Open incidents", known, "On reporting nodes"),
-        stat("Uncertain", uncertain.length, "Nodes to verify")],
-      coverage: bySite(uncertain).map(([site, nodes]) => html`<div class="notice">
-        <strong>${site || "Unassigned"} · ${nodes.length} with limited visibility</strong>
-        ${nodes.map(n => html`<div>${link("node", n.node)} · ${coverage(n)}</div>`)}</div>`),
-      issues: [problems.length ? problems.map(p => html`<${Problem} key=${p.uid} p=${p} />`) : html`<div class="empty">${empty}</div>`,
-        o.truncated ? html`<p class="muted">More incidents available in <a href="#incidents">Incidents</a>.</p>` : null],
-      recurring: o.recurring.length ? [html`<h2 class="panel-title">Recurring incidents</h2>`,
-        html`<div class="frame"><div class="muted">Repeated recoveries among the latest 200 incident endings in 7 days</div>
-          ${o.recurring.map(r => html`<p class="flex">${tag(r.count + "×")} ${link("trend", r.node)} <b>${r.signal}</b> ${r.entity} <span class="muted">last closed ${clock(r.last)}</span> ${link("history", r.node, "History →")}</p>`)}</div>`] : null,
-    };
-  }
+  const problems = o ? o.problems : [];
+  const empty = !fleet.length ? "Waiting for the first node. Run smoke doctor on the node." : uncertain.length ?
+    "No confirmed open incidents. Check the gaps in monitoring above." : "No open incidents on reporting nodes.";
   return html`<section id="v-overview" class=${on ? "on" : ""}>
     <div class="title-row">
       <h2>Fleet overview</h2>
@@ -61,10 +84,24 @@ export function OverviewSection({ on, overview, fleet, onInvite }) {
         <button class="primary" data-invite aria-haspopup="dialog" hidden=${!o?.can_invite} onClick=${onInvite}><span aria-hidden="true">+</span> Add nodes</button>
       </div>
     </div>
-    <div id="summary" class="stats">${body?.summary}</div>
-    <div id="coverage">${body?.coverage}</div>
-    <h2 class="panel-title">Needs attention</h2>
-    <div id="issues" class="stack">${body?.issues}</div>
-    <div id="recurring">${body?.recurring}</div>
+    <${Readout} o=${o} fleet=${fleet} uncertain=${uncertain} />
+    <div id="coverage">${o ? bySite(uncertain).map(([site, nodes]) => html`<div class="notice">
+      <strong>${site || "Unassigned"} · ${nodes.length} with limited visibility</strong>
+      ${nodes.map(n => html`<div>${link("node", n.node)} · ${coverage(n)}</div>`)}</div>`) : null}</div>
+    <h2 class="panel-title">Problems</h2>
+    <div id="issues" class="stack">${o ? [
+      problems.length ? problems.map(p => html`<${Problem} key=${p.uid} p=${p} />`) : html`<div class="empty">${empty}</div>`,
+      o.truncated ? html`<p class="muted">More incidents available in <a href="#incidents">Incidents</a>.</p>` : null] : null}</div>
+    <div class="overview-lower">
+      <div>
+        <div class="title-row panel-title"><h2>Detectors</h2><a href="#fleet">All nodes →</a></div>
+        <div class="detectors">${fleet.map(detector)}</div>
+      </div>
+      <div id="recurring">${o?.recurring.length ? [
+        html`<div class="title-row panel-title"><h2>Recurring incidents</h2></div>`,
+        html`<p class="muted">Repeated recoveries among the latest 200 incident endings in 7 days</p>`,
+        html`<ul class="tape">${o.recurring.map(r => html`<li>${tag(r.count + "×")} ${link("trend", r.node)} <b>${r.signal}</b> ${r.entity}
+          <span class="muted">last closed ${clock(r.last)}</span> ${link("history", r.node, "History →")}</li>`)}</ul>`] : null}</div>
+    </div>
   </section>`;
 }

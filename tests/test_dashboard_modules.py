@@ -52,9 +52,10 @@ def test_the_shell_loads_only_served_assets_and_nothing_inline():
 @pytest.mark.parametrize("name", [
     "", "app.mjs/", "../hub.py", "js/../../hub.py", "js/%2e%2e/hub.py", "install-node.sh",
     "node.service", "dashboard.html", "vendor/VERSIONS", "vendor/LICENSE-htm", ".hidden.mjs",
+    "fonts/FONTS", "fonts/LICENSE-plex", "fonts/archivo.ttf",
     "js/App.mjs", "js//app.mjs", "/js/app.mjs", "js\\app.mjs", "js/app.mjs?x=1",
 ])
-def test_static_asset_refuses_anything_but_mjs_and_css_inside_static(name):
+def test_static_asset_refuses_anything_but_served_files_inside_static(name):
     assert hubapi.static_asset(name) is None
 
 
@@ -62,17 +63,31 @@ def test_static_asset_types():
     body, ctype = hubapi.static_asset("js/app.mjs")
     assert ctype == "text/javascript; charset=utf-8" and b"import" in body
     assert hubapi.static_asset("dashboard.css")[1] == "text/css; charset=utf-8"
+    assert hubapi.static_asset("fonts/archivo.woff2")[1] == "font/woff2"
     assert hubapi.static_asset("js/not-there.mjs") is None
 
 
-def test_vendored_files_match_the_recorded_checksums():
-    """scripts/vendor-preact.sh writes VERSIONS; a hand edit to a vendored file shows up here."""
-    vendor = STATIC / "vendor"
-    sums = dict(reversed(line.split()) for line in (vendor / "VERSIONS").read_text().splitlines()
+@pytest.mark.parametrize(("folder", "record", "expected"), [
+    ("vendor", "VERSIONS", {"preact.mjs", "hooks.mjs", "htm.mjs"}),
+    ("fonts", "FONTS", {"archivo.woff2", "plex-sans-400.woff2", "plex-sans-600.woff2",
+                        "plex-mono-400.woff2", "plex-mono-600.woff2"}),
+])
+def test_vendored_files_match_the_recorded_checksums(folder, record, expected):
+    """scripts/vendor-preact.sh and scripts/vendor-fonts.sh record sha256 sums; a hand edit to
+    a vendored file shows up here."""
+    sums = dict(reversed(line.split()) for line in (STATIC / folder / record).read_text().splitlines()
                 if re.fullmatch(r"[0-9a-f]{64}  \S+", line))
-    assert set(sums) == {"preact.mjs", "hooks.mjs", "htm.mjs"}
+    assert set(sums) == expected
     for name, digest in sums.items():
-        assert hashlib.sha256((vendor / name).read_bytes()).hexdigest() == digest, name
+        assert hashlib.sha256((STATIC / folder / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_every_font_the_stylesheet_names_is_served():
+    css = (STATIC / "dashboard.css").read_text()
+    fonts = re.findall(r"url\(/static/([^)]+)\)", css)
+    assert len(fonts) == 5
+    for name in fonts:
+        assert hubapi.static_asset(name) == ((STATIC / name).read_bytes(), "font/woff2"), name
 
 
 def test_modules_parse():

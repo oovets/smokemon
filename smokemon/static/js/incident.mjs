@@ -69,28 +69,28 @@ export function plot(i, points, periods) {
   const stamp = t => new Date(t * 1000).toLocaleTimeString(undefined,
     {hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
   const ticks = t0 === t1 ? [.5] : t1 - t0 > 86400 ? [0, .5, 1] : [0, .25, .5, .75, 1];
-  const colours = {pre: "#a1b3c8", during: "#ff8177", post: "#6dd9ae"};
+  const colours = {pre: "#56524a", during: "#e8461e", post: "#2f7d57"};
   const guide = (v, colour, dash) => Number.isFinite(v) ?
     html`<line x1="0" x2="100%" y1=${y(v)} y2=${y(v)} stroke=${colour} stroke-dasharray=${dash} />` : null;
   const dayChange = new Date(t0 * 1000).toDateString() !== new Date(t1 * 1000).toDateString();
   return html`<div class="plot">
     <svg id="win" role="img" aria-label="Retained measurements at local times with shaded alarm periods">
-      ${periods.ranges.map(([a, b]) => html`<rect x=${x(a)} y="7" width=${(t0 === t1 ? 0 : 100 * (b - a) / (t1 - t0)) + "%"} height="134" fill="#ff8177" fill-opacity=".12"><title>Alarm open · ${exactTime(a)} – ${exactTime(b)} · ${elapsed(b - a)}</title></rect>`)}
-      ${[hi, (hi + lo) / 2, lo].map(v => html`<line x2="100%" y1=${y(v)} y2=${y(v)} stroke="#304156" /><text x="-8" y=${y(v) + 4} text-anchor="end">${num(v)}</text>`)}
+      ${periods.ranges.map(([a, b]) => html`<rect x=${x(a)} y="7" width=${(t0 === t1 ? 0 : 100 * (b - a) / (t1 - t0)) + "%"} height="134" fill="#e8461e" fill-opacity=".1"><title>Alarm open · ${exactTime(a)} – ${exactTime(b)} · ${elapsed(b - a)}</title></rect>`)}
+      ${[hi, (hi + lo) / 2, lo].map(v => html`<line x2="100%" y1=${y(v)} y2=${y(v)} stroke="#d6d0c2" /><text x="-8" y=${y(v) + 4} text-anchor="end">${num(v)}</text>`)}
       ${ticks.map(f => {
         const ts = t0 + (t1 - t0) * f;
         const label = t1 - t0 > 86400 ? clock(ts) : stamp(ts);
         const minor = f === .25 || f === .75 || (f === .5 && t1 - t0 > 86400);
         return html`<text class=${minor ? "minor" : ""} x=${x(ts)} y="162" text-anchor=${f === 0 ? "start" : f === 1 ? "end" : "middle"}>${label}</text>`;
       })}
-      ${guide(i.baseline, "#a1b3c8", "2 4")}${guide(i.threshold, "#edb75a", "5 4")}
-      ${points.map(p => html`<circle cx=${x(p.ts)} cy=${y(p.value)} r=${p.transition ? 4.7 : 3.4} fill=${colours[p.phase] || "#a1b3c8"}><title>${exactTime(p.ts)} · ${value(p.value, i.unit)} · ${p.transition || p.phase}</title></circle>`)}
+      ${guide(i.baseline, "#56524a", "2 4")}${guide(i.threshold, "#c08a00", "5 4")}
+      ${points.map(p => html`<circle cx=${x(p.ts)} cy=${y(p.value)} r=${p.transition ? 4.7 : 3.4} fill=${colours[p.phase] || "#56524a"}><title>${exactTime(p.ts)} · ${value(p.value, i.unit)} · ${p.transition || p.phase}</title></circle>`)}
     </svg></div>
     <div class="legend">
-      <span><i style="background:#a1b3c8"></i>Before</span><span><i style="background:#ff8177"></i>During</span>
-      <span><i style="background:#6dd9ae"></i>Recovery</span><span><i style="background:#64373a;height:9px"></i>Alarm open</span>
-      ${i.threshold != null ? html`<span><i style="height:0;border-top:1px dashed #edb75a"></i>Trigger</span>` : null}
-      ${i.baseline != null ? html`<span><i style="height:0;border-top:1px dotted #a1b3c8"></i>Baseline</span>` : null}</div>
+      <span><i style="background:#56524a"></i>Before</span><span><i style="background:#e8461e"></i>During</span>
+      <span><i style="background:#2f7d57"></i>Recovery</span><span><i style="background:#f7ddd3;height:9px"></i>Alarm open</span>
+      ${i.threshold != null ? html`<span><i style="height:0;border-top:2px dashed #c08a00"></i>Trigger</span>` : null}
+      ${i.baseline != null ? html`<span><i style="height:0;border-top:2px dotted #56524a"></i>Baseline</span>` : null}</div>
     <p class="muted">${dayChange ? exactTime(t0) + " – " + exactTime(t1) + " · " : ""}${points.length ?
       "Dots show saved readings only. Gaps have no saved readings." : "No readings were retained for this incident."}</p>`;
 }
@@ -126,7 +126,7 @@ export function incidentView(i, now, h) {
     </div>
     ${periods.reopens ? html`<p class="muted">Time open excludes closed intervals. The full span includes them.</p>` : null}
     ${isPing ? html`<p>${explain} <span class="muted">At last opening · ${settingsText}</span></p>` : null}
-    <p><b>${i.finding}</b> · ${i.step}</p>
+    <div class="verdict"><h4>Check first</h4><p><b>${i.finding}</b> · ${i.step}</p></div>
     ${i.detail ? html`<p class="muted">Last opening · ${exactTime(recorded?.ts)} · ${i.detail}</p>` : null}
     ${i.context.length ? [html`<h2>${isPing ? "Same burst at first opening" : "Other checks at first opening"}</h2>`, ...i.context.map(s => {
       const target = s.signal === "ping.gateway_loss" || s.signal === "ping.gateway_late" ? "gateway" :

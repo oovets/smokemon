@@ -5,7 +5,7 @@ import { html } from "./html.mjs";
 
 function cellStyle(count, worst) {
   if (!count) return null;
-  const bg = worst >= 4 ? "#ff6b6b" : worst >= 3 ? "#f85149" : "#d29922";
+  const bg = worst >= 4 ? "#c2380f" : worst >= 3 ? "#e8461e" : "#c08a00";
   return "background:" + bg + ";opacity:" + Math.min(1, .45 + count * .18);
 }
 
