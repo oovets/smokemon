@@ -10,6 +10,9 @@ trap 'rm -rf "$STAGE"' EXIT
 # Copy the package only -- no tests, no docs, no .git. find|cpio would preserve pycache; a
 # plain cp then a prune is clearer and the result is byte-identical.
 cp -r smokemon "$STAGE/"
+# An operator may run the hub with a database under the checkout.
+find "$STAGE/smokemon" -name '*.secrets' -prune -exec rm -rf -- {} +
+find "$STAGE/smokemon" -type f \( -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' \) -delete
 # Deliver only the two measured router files. The SSH bridge and updater stay local.
 mkdir -p "$STAGE/smokemon/static/openwrt"
 cp deploy/openwrt/{sender.sh,probe.uc} "$STAGE/smokemon/static/openwrt/"

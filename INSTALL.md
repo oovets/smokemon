@@ -289,7 +289,7 @@ detection — signal registry, baseline, rules and incidents
   SMOKEMON_HEARTBEAT_INTERVAL  seconds/row (default 300 -> 288 rows/day)
 
 alerting
-  SMOKEMON_NOTIFY_URL      ntfy / slack / discord / webhook URL (unset -> no alerts)
+  SMOKEMON_NOTIFY_URL      ntfy / slack / discord / webhook URL (independent of dashboard rules)
   SMOKEMON_NOTIFY_KIND     ntfy|slack|discord|generic ("" = auto-detect from host)
   SMOKEMON_NOTIFY_MIN_SEVERITY  1 info, 2 warn (default), 3 error, 4 crit
 
@@ -348,8 +348,16 @@ hub (smokemon.hub)
   SMOKEMON_HUB_MAX_BODY    max POST bytes         (default 64 MiB)
   SMOKEMON_HUB_CACHE_TTL_S short-TTL cache for the aggregate endpoints (default 20; 0=off)
 
-hub alert delivery (background pass; tracks always, pages if NOTIFY_URL set)
-  SMOKEMON_ALERT_TRACK     0 = disable the background pass (default on: tracks firing alerts)
+hub notification settings
+  SMOKEMON_NOTIFY_PRIVATE_ORIGINS  comma-separated exact origins for private webhooks (default empty)
+  SMOKEMON_SMTP_HOST       SMTP relay for email integrations
+  SMOKEMON_SMTP_PORT       587 by default, 465 for implicit TLS
+  SMOKEMON_SMTP_FROM       sender address
+  SMOKEMON_SMTP_USER       optional SMTP login
+  SMOKEMON_SMTP_PASSWORD   optional SMTP password
+
+hub alert delivery
+  SMOKEMON_ALERT_TRACK     0 = skip tracking when there are no active delivery routes
   SMOKEMON_ALERT_EVAL_INTERVAL  seconds between passes (default 60)
   SMOKEMON_ALERT_RENOTIFY_S  re-page a still-firing alert after this many seconds (default 1800)
   SMOKEMON_ALERT_NOTIFY_RESOLVED  1 = also page when an alert clears (default 1)
@@ -443,6 +451,86 @@ python -m smokemon.notify    alert on the last hour's incidents (for a timer)
 
 ---
 
+# Alert rules and integrations
+
+Configure notifications on the hub. Nodes need no credentials or software changes.
+Set a separate `SMOKEMON_OPERATOR_TOKEN` in the hub service environment, restart
+`smokemon-hub.service` and open the dashboard over HTTPS or loopback. Set
+`SMOKEMON_PUBLIC_URL` to the base address operators use for incident and node links.
+The hub can stay on a private network.
+
+1. Choose **Integrations → Add integration**. For Slack, create an
+   [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)
+   for the channel, give the destination a recognisable name and paste its URL.
+   Use one integration per channel. The hub sends Slack Block Kit messages.
+2. Select **Send test** and confirm with the operator token. This sends a real
+   test to the saved destination, even when disabled. It creates no Smokemon
+   incident. Check **Delivery history** for acceptance or failure.
+3. Choose **Alerts → Add rule** and select one or more destinations. For a
+   store outage, use signal `contact`, severity **Critical** and a minimum of
+   three nodes per site. For high packet loss, use `ping.loss`, a peak above
+   20 and a five-minute minimum incident age.
+4. Choose **Preview 7 days** before saving. The preview runs without sending
+   or saving anything. The dashboard clears the token after each request.
+   Enter it again to save, or leave **Rule enabled** unchecked to save a draft.
+
+| Service | Destination |
+| --- | --- |
+| Slack, Discord | Incoming webhook URL |
+| Microsoft Teams | [Workflow webhook](https://learn.microsoft.com/en-us/connectors/teams#when-a-teams-webhook-request-is-received) accepting Adaptive Cards and URL-based access |
+| ntfy | Topic URL |
+| JSON webhook | URL that accepts a JSON POST with `source`, `title` and `body` |
+| Telegram | [Bot token and chat ID or @channel](https://core.telegram.org/bots/api#sendmessage) |
+| Email | One recipient address. Configure the hub SMTP relay and sender above. Port 465 uses implicit TLS and other ports require STARTTLS. |
+| PagerDuty | [Events API v2 integration key](https://docs.pagerduty.com/developer/send-alert-event). Each alert has its own deduplication key. The test sends a resolve event with a separate test key. |
+
+Dashboard webhooks use HTTPS and public addresses by default. For a private
+receiver, allow its exact origin, including any explicit port, in
+`SMOKEMON_NOTIFY_PRIVATE_ORIGINS`. For example, set it to
+`https://notify.internal:8443`. Only ntfy and generic webhooks accept explicitly
+allowed HTTP origins. Use HTTPS for secrets. Redirects are rejected.
+Back up the private `<hub database>.secrets/` directory along with the hub
+configuration. Never put secrets in names or rule fields, which are visible
+to readers. Leave credential fields blank when editing to keep the current
+destination. Replacing it resets delivery for that integration.
+
+## How routing works
+
+- Integrations created in the dashboard receive automatic notifications only
+  through enabled rules. An existing `SMOKEMON_NOTIFY_URL` continues to run
+  independently, with its own severity threshold. Avoid configuring the same
+  URL twice when moving to rules. CLI digests keep using the environment URL.
+- Blank filters match all. Site, node, signal and target use case-sensitive
+  patterns such as `store-*` or `app.*`. The target is the measured entity,
+  for example `wan` or a mount point. Use `contact` for a missing heartbeat
+  and `coverage` for incomplete checks. Both use the site as their target.
+- Rules filter existing incidents. A peak filter compares the worst recorded
+  value in the signal's units. Minimum age measures time since opening,
+  independent of how long the peak lasted. The node detector still determines
+  when a fault exists. The site minimum counts distinct matching nodes with
+  concurrent faults after muting, acknowledgement and maintenance. Nodes
+  without a site label are counted separately.
+- Times use the rule's IANA time zone. The end is exclusive. Equal times span
+  24 hours. An overnight window starts on the selected weekday. An open fault
+  can first notify when a window starts. Confirmed recoveries go only to
+  destinations that accepted the opening and have an applicable enabled rule.
+  A recovery outside delivery hours waits for the next window. Silence or an
+  expired detector never confirms recovery.
+- Matching rules share one delivery per alert and destination. The hub groups
+  related symptoms and tracks retries separately for each destination.
+  Failures back off from 30 seconds up to 30 minutes, checked on each alert
+  pass. The environment route retries on the next pass. After a restart, the
+  hub rechecks pending work against current conditions. A crash between remote
+  acceptance and the local receipt can cause a repeat.
+- Preview estimates which occurrences met the filters, including overlapping
+  nodes, using retained incidents and heartbeat gaps, current site labels and
+  recorded peaks. It excludes operational suppression, polling cadence and
+  delivery attempts. The result shows the latest 50 matches, with a warning
+  if the scan reaches 5,000 incidents or 100,000 in-window heartbeats.
+- The hub supports 64 dashboard destinations and 128 rules. It keeps the last
+  1,000 delivery attempts and displays the latest 100. Remove a destination
+  from its rules before deleting it.
+
 # The hub API
 
 The hub listens on 8765/tcp. Writes go to `POST /ingest` with the `X-Smokemon-Key` header. Restrict read access at the network or proxy layer.
@@ -453,6 +541,10 @@ The hub listens on 8765/tcp. Writes go to `POST /ingest` with the `X-Smokemon-Ke
 | `GET /health` | `{"ok": true, ...}` |
 | `GET /metrics` | prometheus / openmetrics |
 | `GET /api/wifi` | Wi-Fi fleet and 24-hour site ranking. Add `?node=NAME&hours=168` for one node's history (24, 168 or 720 hours). |
+| `GET /api/alerts` | Tracked alerts, delivery status and maintenance windows |
+| `GET /api/integrations` | Public destination metadata, rules and delivery history |
+| `POST /api/integrations` | Operator actions `save`, `enabled`, `delete`, `test` |
+| `POST /api/alert-rules` | Operator actions `save`, `enabled`, `delete`, `preview` |
 | `GET /api/*` | `overview` `storage` `trends` `nodes` `fleet` `incidents` `incident` `density` `logs` `inventory` `hub-health` `cost` `ingest-rate` |
 
 Use `/api/incident?uid=UID` for detail and `/api/trends?node=NAME` for

@@ -14,7 +14,7 @@ events, inventory, logs, heartbeats ──┴→ node.db
                                         ship ──POST /ingest──→ hub.db
                                           ↑                      ↓
                                    per-hub receipt       hubapi → dashboard, CLI
-                                                                → alerts → notify
+                                                                → alerts → delivery → outbound
 ```
 
 ## Starting the services
@@ -109,7 +109,9 @@ or running an offline compaction.
 | `wifiapi.py` | Ranks sites for the last day, separates active radio links from standby, and aggregates wireless history and AP changes for `static/js/wifi.mjs`. |
 | `query.py`, `analyze.py` | Reconstruct incidents, load evidence, rank severity and group related occurrences for investigation. |
 | `triage.py` | Record acknowledgements, comments, causes and maintenance on the hub via the token-protected `POST /api/actions`. Operator changes leave the node log intact. |
-| `alerts.py`, `notify.py` | Track open incidents, lost contact and incomplete coverage. Apply mute and maintenance rules, group notifications, track delivery and send webhooks. |
+| `alerts.py`, `delivery.py` | Track open incidents, lost contact and incomplete coverage. Queue deliveries per destination and track retries and recoveries. |
+| `integrations.py`, `routing.py` | Manage recipients and credentials. Match rules and preview them against seven days of retained observations. |
+| `outbound.py`, `notify.py` | Format and send notifications, including the independent environment destination and CLI digests. |
 | `cli.py`, `report.py` | Dispatch `smoke` and render fleet, incident, status and digest views. `fleet`, `incidents` and `incident` support `--hub-url`. |
 | `doctor.py` | Check local freshness, coverage and delivery, optionally comparing the hub's latest observation. |
 | `footprint.py`, `storage.py` | Estimate collection volume, inspect database capacity and provide explicit maintenance operations. |

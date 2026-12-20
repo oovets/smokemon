@@ -1,15 +1,8 @@
 """Hub-side incident-alert delivery (delivery-only).
 
-A background pass run by the hub process periodically diffs the fleet's currently-open incidents
-(hubapi.open_incident_alerts) against a small alert_state table and pushes newly-firing and
-newly-resolved alerts to SMOKEMON_NOTIFY_URL via notify.py.
-
-Detection is reused, not reinvented: the node's detector already applied debounce, hysteresis and
-dedup before it wrote the transition, so this module only adds delivery (mute / re-notify
-cooldown / resolve). Pure stdlib, hub-side, read-only over node data. No-op unless a notify URL is
-configured. The pass is split into pure steps (evaluate / load_state / plan / render / persist) so
-the hub loop can hold its DB locks around the right ones and run the webhook POST outside any
-lock; the steps are also unit-testable without a server."""
+The hub tracks active sources here. delivery.py selects destinations and queues notifications.
+Detection stays on the nodes. A lost observation never means that a fault recovered.
+"""
 
 import fnmatch
 import time
@@ -34,17 +27,19 @@ def _muted(key: str) -> bool:
     return any(fnmatch.fnmatch(key, pat) for pat in config.ALERT_MUTE)
 
 
-def evaluate(conn, now: float | None = None, *, include_health=False) -> dict[str, dict]:
+def evaluate(conn, now: float | None = None, *, include_health=False, min_severity=None) -> dict[str, dict]:
     """uid -> alert for every currently-open incident, severity-gated (NOTIFY_MIN_SEVERITY).
 
     A projection of what the nodes already decided, so they do zero extra work. NB: mute is *not*
     applied here - muting suppresses paging only (see to_page), while every alert is still tracked
     so the dashboard can show its firing-since even when nothing is sent."""
     now = time.time() if now is None else now
+    if min_severity is None:
+        min_severity = config.NOTIFY_MIN_SEVERITY
     out = {
         _key(a): a
         for a in hubapi.open_incident_alerts(conn, now).values()
-        if a["severity"] >= config.NOTIFY_MIN_SEVERITY
+        if a["severity"] >= min_severity
     }
     if include_health:
         for node, row in hubapi._snapshot(conn, now).items():
@@ -52,7 +47,7 @@ def evaluate(conn, now: float | None = None, *, include_health=False) -> dict[st
                 continue
             lost = row["liveness"] != "live"
             severity = 4 if lost else 3
-            if severity < config.NOTIFY_MIN_SEVERITY:
+            if severity < min_severity:
                 continue
             key = ("silent:" if lost else "coverage:") + node
             detail = (
@@ -68,6 +63,9 @@ def evaluate(conn, now: float | None = None, *, include_health=False) -> dict[st
                 "label": row["site"] or "-",
                 "severity": severity,
                 "detail": detail,
+                "since": (row["heartbeat"]["ts"] + hubapi.STALE_AFTER *
+                          (row["heartbeat"].get("interval_s") or config.HEARTBEAT_INTERVAL))
+                         if lost and row["heartbeat"] else now,
                 "suppressed": bool(row["maintenance_until"]),
             }
     return out
@@ -90,8 +88,8 @@ def load_state(conn, now=None) -> dict[str, dict]:
     now = time.time() if now is None else now
     snapshot = hubapi._snapshot(conn, now)
     state = {}
-    for key, node, kind, label, sev, detail, first, notified, final, changed in conn.execute(
-        "SELECT a.key,a.node,a.kind,a.label,a.severity,a.detail,a.first_ts,a.notified_ts,c.state,c.last_ts "
+    for key, node, kind, label, sev, detail, first, notified, final, changed, opened in conn.execute(
+        "SELECT a.key,a.node,a.kind,a.label,a.severity,a.detail,a.first_ts,a.notified_ts,c.state,c.last_ts,c.opened_ts "
         "FROM alert_state a LEFT JOIN smoke_current c ON a.key=c.uid AND a.node=c.node"
     ):
         row = snapshot.get(node, {})
@@ -110,6 +108,8 @@ def load_state(conn, now=None) -> dict[str, dict]:
             first_ts=first,
             notified_ts=notified,
             confirmed_closed=closed,
+            duration_s=max(0, changed - opened) if closed and opened is not None else None,
+            site=row.get("site", ""),
             retired=(final == "expired" and changed <= now) or (final is None and kind not in ("coverage", "contact")),
             suppressed=bool(row.get("maintenance_until") or notified is None or triage.acknowledged(conn, key)),
         )
@@ -130,9 +130,7 @@ def plan(current: dict[str, dict], state: dict[str, dict], now: float) -> tuple[
     return firing, resolved
 
 
-def render(firing: list[dict], resolved: list[dict]) -> tuple[str | None, str | None]:
-    """(title, body) summarising this pass, or (None, None) when there is nothing to send."""
-    lines = []
+def firing_groups(firing):
     # Keep delivery state per source UID. Group only what gets sent, after mute/ack.
     candidates = [
         dict(
@@ -156,30 +154,55 @@ def render(firing: list[dict], resolved: list[dict]) -> tuple[str | None, str | 
             groups.append(dict(root=a, members=[a], nodes=[a["node"]]))
     for members in contacts.values():
         groups.append(dict(root=members[0], members=members, nodes=sorted(a["node"] for a in members)))
-    for g in groups:
-        a = g["root"]
-        who = ", ".join(g["nodes"])
-        if a.get("site"):
-            who = f"{a['site']} · {who}"
-        what = f"{a['kind']}/{a.get('label', '')}"
-        if len(g["members"]) > 1:
-            what += f" ({len(g['members'])} related signals)"
-        line = f"[FIRING s{a['severity']}] {who} {what}: {a['detail']}"
-        if "opened_ts" in a:
-            link = f"{config.PUBLIC_URL}/#incident={quote(a['key'], safe='')}" if config.PUBLIC_URL else a["key"]
-            line += f" · {link}"
-        lines.append(line)
+    return groups
+
+
+def _link(a):
+    if not config.PUBLIC_URL:
+        return ""
+    if a["kind"] in ("contact", "coverage"):
+        return f"{config.PUBLIC_URL}/#node={quote(a['node'], safe='')}"
+    return f"{config.PUBLIC_URL}/#incident={quote(a['key'], safe='')}"
+
+
+def _firing_line(group):
+    a = group["root"]
+    nodes = group["nodes"]
+    who = ", ".join(nodes[:25])
+    if len(nodes) > 25:
+        who += f" and {len(nodes) - 25} more"
+    if a.get("site"):
+        who = f"{a['site']} · {who}"
+    count = len(group["members"])
+    if count > 1:
+        who += f" ({count} related signals)"
+    line = f"[FIRING s{a['severity']}] {who} · {a['detail']}"
+    url = _link(a) or (a["key"] if "opened_ts" in a else "")
+    return line + (f" · {url}" if url else "")
+
+
+def _resolved_line(a):
+    line = f"[RESOLVED] {a.get('node', '?')} {a.get('kind', '?')}/{a.get('label', '')}"
+    if a.get("duration_s") is not None:
+        line += f" after {analyze._dur(a['duration_s'])}"
+    url = _link(a)
+    return line + (f" · {url}" if url else "")
+
+
+def render(firing: list[dict], resolved: list[dict]) -> tuple[str | None, str | None]:
+    """Summarise the pass after routing, grouping only sources visible to this destination."""
+    groups = firing_groups(firing)
+    lines = [_firing_line(g) for g in groups]
     if config.ALERT_NOTIFY_RESOLVED:
-        for a in sorted(resolved, key=lambda a: a["key"]):
-            line = f"[RESOLVED] {a.get('node', '?')} {a.get('kind', '?')}/{a.get('label', '')}"
-            if config.PUBLIC_URL and a.get("kind") not in ("coverage", "contact"):
-                line += f" · {config.PUBLIC_URL}/#incident={quote(a['key'], safe='')}"
-            lines.append(line)
+        lines.extend(_resolved_line(a) for a in sorted(resolved, key=lambda a: a["key"]))
     if not lines:
         return None, None
     if firing:
         worst = max(firing, key=lambda a: a["severity"])
-        title = f"smokemon: {worst['node']} {worst['kind']}/{worst.get('label', '')}"
+        severity = ("", "Info", "Warning", "Error", "Critical")[worst["severity"]]
+        what = {"contact": "Lost contact", "coverage": "Missing checks"}.get(worst["kind"], worst["kind"])
+        where = worst.get("site") or worst["node"]
+        title = f"{severity} · {where} · {what}"
         if len(groups) > 1:
             title += f" (+{len(groups) - 1} more)"
     else:
@@ -187,7 +210,7 @@ def render(firing: list[dict], resolved: list[dict]) -> tuple[str | None, str | 
     return title, "\n".join(lines)
 
 
-def persist(conn, current: dict[str, dict], resolved: list[dict], notified_keys: set, now: float) -> None:
+def persist(conn, current: dict[str, dict], resolved: list[dict], notified_keys: set, now: float, *, commit=True) -> None:
     """Upsert firing keys, stamp notified_ts on the ones we just paged, drop resolved keys.
     The caller holds the hub write lock; this does no network I/O."""
     for k, a in current.items():
@@ -210,4 +233,5 @@ def persist(conn, current: dict[str, dict], resolved: list[dict], notified_keys:
             )
     for a in resolved:
         conn.execute("DELETE FROM alert_state WHERE key=?", (a["key"],))
-    conn.commit()
+    if commit:
+        conn.commit()

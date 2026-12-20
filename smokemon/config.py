@@ -236,12 +236,16 @@ NOTIFY_URL = os.environ.get("SMOKEMON_NOTIFY_URL", "")
 NOTIFY_KIND = os.environ.get("SMOKEMON_NOTIFY_KIND", "")  # "" = auto-detect
 NOTIFY_MIN_SEVERITY = _i("SMOKEMON_NOTIFY_MIN_SEVERITY", "2")
 
-# Hub-side alert delivery (delivery-only). A background thread in the hub process projects the
-# incidents the nodes have already opened (hubapi.open_incident_alerts) and pushes newly-firing
-# and newly-resolved ones to SMOKEMON_NOTIFY_URL via notify.py. Detection is NOT repeated here:
-# the node already did debounce, hysteresis, cooldown and dedup, and re-deciding hub-side would
-# be a second, disagreeing opinion. This adds only delivery (flap-suppression / mute /
-# re-notify cooldown). No-op unless NOTIFY_URL is set. Paging bar is NOTIFY_MIN_SEVERITY (1-4).
+# Only these exact origins may receive dashboard-configured private webhooks.
+NOTIFY_PRIVATE_ORIGINS = {s.lower().rstrip("/") for s in _list("SMOKEMON_NOTIFY_PRIVATE_ORIGINS", "")}
+SMTP_HOST = os.environ.get("SMOKEMON_SMTP_HOST", "")
+SMTP_PORT = _i("SMOKEMON_SMTP_PORT", "587")
+SMTP_FROM = os.environ.get("SMOKEMON_SMTP_FROM", "")
+SMTP_USER = os.environ.get("SMOKEMON_SMTP_USER", "")
+SMTP_PASSWORD = os.environ.get("SMOKEMON_SMTP_PASSWORD", "")
+
+# The hub projects already-confirmed incidents, then evaluates the environment
+# destination and dashboard routes independently. Only the former uses NOTIFY_MIN_SEVERITY.
 ALERT_EVAL_INTERVAL = _f("SMOKEMON_ALERT_EVAL_INTERVAL", "60")  # seconds between passes
 ALERT_RENOTIFY_S = _f("SMOKEMON_ALERT_RENOTIFY_S", "1800")      # re-page a still-firing alert after this
 ALERT_NOTIFY_RESOLVED = os.environ.get("SMOKEMON_ALERT_NOTIFY_RESOLVED", "1") != "0"
@@ -249,9 +253,7 @@ ALERT_NOTIFY_RESOLVED = os.environ.get("SMOKEMON_ALERT_NOTIFY_RESOLVED", "1") !=
 # never paged (it still shows in the dashboard). Since the pivot the key is the incident uid,
 # so a glob targets an incident rather than a service name.
 ALERT_MUTE = _semi_list("SMOKEMON_ALERT_MUTE", "")
-# Run the hub's alert pass even with no webhook configured: it then only *tracks* firing alerts
-# in alert_state (so the Risk tab shows "firing <duration>" and which would-be-paged), and sends
-# nothing. Set =0 to disable the background pass entirely. Sending still requires NOTIFY_URL.
+# Track even without a destination. Active delivery routes also enable tracking.
 ALERT_TRACK = _enabled("SMOKEMON_ALERT_TRACK", True)
 
 # central aggregation; set SMOKEMON_HUB_URL to the hub's /ingest endpoint

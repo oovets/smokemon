@@ -15,6 +15,7 @@ import { HealthSection } from "./health.mjs";
 import { html, render, useEffect, useRef } from "./html.mjs";
 import { alarmPeriods, incidentView } from "./incident.mjs";
 import { IncidentsSection } from "./incidents.mjs";
+import { IntegrationsSection } from "./integrations.mjs";
 import { InviteDialog, invite } from "./invite.mjs";
 import { LogsSection } from "./logs.mjs";
 import { OverviewSection } from "./overview.mjs";
@@ -29,10 +30,10 @@ import { WifiSection } from "./wifi.mjs";
 
 const VIEWS = [["overview", "Overview"], ["incidents", "Incidents"], ["fleet", "Sites & nodes"],
   ["wifi", "Wi-Fi"], ["history", "History"], ["trends", "Trends"], ["density", "Density"], ["logs", "Events"],
-  ["alerts", "Alerts"], ["health", "Hub trust"]];
+  ["alerts", "Alerts"], ["integrations", "Integrations"], ["health", "Hub trust"]];
 // Second key after "g" for each tab.
 const GOTO = {o: "overview", i: "incidents", n: "fleet", h: "history", t: "trends", d: "density",
-  w: "wifi", e: "logs", a: "alerts", u: "health"};
+  w: "wifi", e: "logs", a: "alerts", r: "integrations", u: "health"};
 const PAGE_SIZE = 50;
 
 // Colour theme: "auto" follows the system; the choice is kept per browser.
@@ -51,6 +52,7 @@ const S = {
   version: 0, refreshing: false, failure: "", incidentWarning: "",
   filter: "", histHours: "24", trendNode: "", trendHours: "168",
   wifi: /** @type {any} */ (null), wifiHours: "24",
+  routing: /** @type {any} */ (null),
   updates: /** @type {any} */ (null),
   table: /** @type {any} */ (null), trends: /** @type {any} */ (null), density: null, logs: null,
   health: /** @type {any} */ (null), alerts: /** @type {any} */ (null), nodeInfo: /** @type {any} */ (null),
@@ -156,7 +158,13 @@ async function refresh() {
     if (S.view === "wifi") await loadWifi(id);
     if (S.view === "density") S.density = await get("/api/density?hours=168");
     if (S.view === "logs") S.logs = await get("/api/logs?hours=24&severity=elevated");
-    if (S.view === "alerts") S.alerts = await get("/api/alerts");
+    if (S.view === "alerts" || S.view === "integrations") {
+      const [routing, alerts] = await Promise.all([get("/api/integrations"),
+        S.view === "alerts" ? get("/api/alerts") : null]);
+      if (id !== S.version) return;
+      S.routing = routing;
+      if (alerts) S.alerts = alerts;
+    }
     if (S.view === "health") await loadHealth(id);
   } catch (error) {
     if (id !== S.version) return;
@@ -347,7 +355,8 @@ function App() {
     onNode=${v => { location.hash = "trend=" + encodeURIComponent(v); }} onHours=${v => { S.trendHours = v; refresh(); }} />
   <${DensitySection} on=${view === "density"} data=${S.density} />
   <${LogsSection} on=${view === "logs"} data=${S.logs} />
-  <${AlertsSection} on=${view === "alerts"} data=${S.alerts} fleet=${fleet} />
+  <${AlertsSection} on=${view === "alerts"} data=${S.alerts} fleet=${fleet} routing=${S.routing} onDone=${refresh} />
+  <${IntegrationsSection} on=${view === "integrations"} data=${S.routing} onDone=${refresh} />
   <${HealthSection} on=${view === "health"} data=${S.health} overview=${o} fleet=${fleet} failure=${S.failure} />
 </main>
 <${IncidentDialog} uid=${S.modalUID} incident=${S.incident} warning=${S.incidentWarning} o=${o} fleet=${fleet} />

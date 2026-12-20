@@ -51,7 +51,9 @@ flagging even where the trade-off is documented.
   sender on the hub. keep updater scripts and service units root-owned.
 
 - the optional operator actions use a separate bearer token. anyone with that
-  token can acknowledge incidents, add notes and silence nodes for maintenance.
+  token can acknowledge incidents, add notes, silence nodes, change alert
+  routing, configure outbound destinations and send tests. restrict the token
+  to operators trusted to send incident data outside the hub.
   leave SMOKEMON_OPERATOR_TOKEN unset to disable these actions. the dashboard
   only offers token entry over HTTPS or loopback.
 
@@ -68,6 +70,15 @@ flagging even where the trade-off is documented.
   box. treat the environment and application checks file as trusted.
   application checks may read files and issue HTTP GETs to configured URLs.
   the optional notification sender also connects to configured webhook URLs.
+  dashboard destinations use checked addresses and reject redirects. only add
+  origins you trust to SMOKEMON_NOTIFY_PRIVATE_ORIGINS. the environment URL
+  remains a separate trusted administrator setting. dashboard readers can
+  see destination names, hosts, rule filters and delivery history.
+
+- the hub stores dashboard credentials as private files beside the database
+  in <database>.secrets/ (directory 0700, files 0600). the credentials are
+  readable by the hub account. protect this directory and its backups as
+  carefully as the service environment. avoid logging request bodies at proxies.
 
 - log excerpts (smokemon.probes.logexcerpt, OFF by default) read files an operator names and
   ship a capped tail of them to the hub. secrets are redacted before the text is written to

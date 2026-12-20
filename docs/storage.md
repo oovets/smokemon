@@ -46,7 +46,11 @@ or five minutes, whichever is longer.
 1. Schedule a maintenance window. Take and verify a SQLite backup of each store
    before upgrading. Include the service configuration in a separate protected
    backup. Use the SQLite backup API for a running store. A plain copy of the
-   main file can miss committed WAL data.
+   main file can miss committed WAL data. If dashboard integrations are
+   configured, include the matching `<hub database>.secrets/` directory in
+   the protected backup. Pause integration edits during backup. Restore the
+   directory beside the database, owned by the hub user with mode 0700 and
+   files at 0600. The database holds credential references only.
 2. Check free disk space. The first upgrade rebuilds older incident tables and
    their indexes inside a transaction. Allow temporary space for the copied data,
    new indexes and WAL. Test a large upgrade against a disposable backup first.
