@@ -7,8 +7,9 @@ standard library. A node also needs `fping` for network probes and `iw` for Wi-F
 On a small OpenWrt router, use the [lightweight router node](docs/openwrt.md).
 It uses procd and ucode on the router and runs detection on the hub host.
 
-For existing fleets, read [Storage, upgrades and recovery](docs/storage.md) before
-upgrading. Back up the databases and configuration and update the hubs first.
+For an in-place upgrade, read [Storage, upgrades and recovery](docs/storage.md).
+For a complete reset with individual node keys, use the
+[fleet migration dry run](docs/fleet-migration.md) before retiring the legacy agents.
 
 ## Try it locally on Linux
 
@@ -108,19 +109,27 @@ Restart `smokemon-hub` after changing those settings. An unset
 `SMOKEMON_ENROLL_ARCHIVE` disables the download and enrollment routes.
 Previously enrolled nodes can continue sending data.
 
-**To issue codes in the private dashboard**, set the optional
-`SMOKEMON_WEB_INVITE_ORIGINS` in the same hub environment file and restart
-`smokemon-hub`. List the exact HTTP origins people use to open the dashboard.
-Include the port and omit paths, fragments and wildcards.
+**To issue codes in the private dashboard**, set both variables below in the
+hub environment file and restart `smokemon-hub`. List the exact HTTP origins
+you open in the browser, including the port. For `SMOKEMON_INVITE_ADMINS`,
+list the direct Tailscale IPv4 addresses of the devices allowed to add nodes.
+This example grants that permission to a Mac at `100.80.90.11`.
 
 ```text
 SMOKEMON_WEB_INVITE_ORIGINS=http://monitor:8765,http://100.80.90.10:8765
+SMOKEMON_INVITE_ADMINS=100.80.90.11
 ```
 
-With the installer enabled, anyone who can reach the private dashboard can
-then issue codes without signing in. Enable this only on a trusted network.
-Leaving the origins empty limits code generation to the hub CLI and disables
-[direct operator access](#direct-operator-access).
+Only listed devices see **+ Add nodes** and can generate a command. Connect
+directly over Tailscale. Keep shared devices and proxies off this list.
+Nodes can redeem a valid code without being administrators. Fleet updates,
+site edits and [direct operator access](#direct-operator-access) have separate permissions.
+
+**Always set `SMOKEMON_INVITE_ADMINS` in production.** For compatibility,
+omitting it lets anyone who can reach an enabled installer on a listed origin
+generate codes. To restrict code generation to the hub CLI while keeping other
+dashboard actions, set `SMOKEMON_INVITE_ADMINS=` explicitly. Removing all
+origins also disables the other device-authorized dashboard actions.
 
 **For each group**, open **Overview** or **Sites & nodes** and select
 **+ Add nodes**. Set a node limit, duration and optional site, then choose
@@ -156,15 +165,20 @@ Both methods use the short hostname. To override a duplicate name, add
 `--node camera-07` after `--code-file /dev/fd/3` in the dashboard command
 or replace `sudo bash` with `sudo bash -s -- --node camera-07` in the
 interactive command. The installer verifies
-the archive checksum, creates a private node key, enables `smokemon-desk.service`
+the archive checksum, creates a private node key, enables `smokemon-node.service`
 and waits for a heartbeat acknowledgement. Look for `OK` and the node link.
 Re-running checks the installation and preserves its data and configuration.
 It also installs the optional updater when enabled on the hub. Use the
 dashboard to upgrade the collector itself. For diagnosis run
-`sudo -u smokemon-desk smoke-desk doctor`. The agent, configuration and data
-are in `/usr/local/lib/smokemon-desk.pyz`, `/etc/smokemon-desk.env` and
-`/var/lib/smokemon-desk/`. A failed registration can be retried with the same
-command. Keep the pending key in `/etc/.smokemon-desk.pending` private.
+`sudo -u smokemon-node smoke-node doctor`. The agent, configuration and data
+are in `/usr/local/lib/smokemon-node.pyz`, `/etc/smokemon-node.env` and
+`/var/lib/smokemon-node/`. A failed registration can be retried with the same
+command. Keep the pending key in `/etc/.smokemon-node.pending` private.
+
+Earlier enrollments retain the `smokemon-desk` service, account, paths and
+`smoke-desk` command, even when resuming an interrupted registration.
+The installer refuses to replace an enrollment for another hub or choose
+between two existing enrollment layouts on one host.
 
 On the hub, `sudo smoke-invite --list` shows remaining places and enrolled
 names. `sudo smoke-invite --close` closes all outstanding codes and leaves
@@ -197,7 +211,7 @@ the hub uses the receiver's local address. Individually enrolled Linux nodes
 authenticate with their own key and need no entry. Revoked keys cannot poll.
 
 New installations from **+ Add nodes** automatically enable the updater.
-For an existing `smokemon-desk` installation with a single hub, run the
+For an existing `smokemon-node` or `smokemon-desk` installation with a single hub, run the
 interactive installer once more. It keeps the current node key and skips the
 code prompt. Other layouts need to be migrated separately. For routers see
 [OpenWrt fleet updates](docs/openwrt.md#optional-fleet-updates).
@@ -210,7 +224,8 @@ Offline updaters check back after reconnecting. A new archive needs a new
 click. Repeating the action retries failures and skips current packages.
 
 Linux checks about every 90 seconds over `tailscale0`. The timer replaces only
-`/usr/local/lib/smokemon-desk.pyz` after verifying SHA-256. It keeps one previous
+the node archive (`/usr/local/lib/smokemon-node.pyz` or the earlier
+`/usr/local/lib/smokemon-desk.pyz`) after verifying SHA-256. It keeps one previous
 archive, restarts the unprivileged collector and checks for a new local
 heartbeat. Failed startup or a swap interrupted by a reboot triggers rollback.
 Check fleet liveness separately for successful delivery. Monitor the helper
@@ -230,7 +245,8 @@ offline longer than the retention window can therefore miss history.
 # Configuration
 
 Standard installations read `/etc/smokemon.env`. Nodes enrolled with the web
-installer read `/etc/smokemon-desk.env`. Restart the corresponding service after changes.
+installer read `/etc/smokemon-node.env` (earlier installs use `/etc/smokemon-desk.env`).
+Restart the corresponding service after changes.
 A node reload also picks up changes to hub URLs and credentials. Where the
 installer uses different values, defaults below refer to running the modules
 directly from a checkout.
@@ -239,8 +255,9 @@ From 0.22, Linux nodes include extra sensor readings in heartbeats and
 diagnostic snapshots in relevant incidents. Process snapshots include names,
 PIDs, CPU use and resident memory. Command arguments and environment variables
 stay on the node. To disable any category, set its switch below to `0` in
-the node's environment file and restart `smokemon-desk.service` for enrolled
-nodes or `smokemon.service` for standard installations. Existing records follow
+the node's environment file and restart `smokemon-node.service` for enrolled
+nodes (`smokemon-desk.service` on earlier installs) or `smokemon.service` for
+standard installations. Existing records follow
 the [retention policy](docs/storage.md).
 
 <details markdown="1">
@@ -362,6 +379,7 @@ hub (smokemon.hub)
   SMOKEMON_PUBLIC_URL      base URL for incident links in alerts (optional)
   SMOKEMON_ENROLL_ARCHIVE  absolute .pyz path to enable group enrollment (off by default)
   SMOKEMON_WEB_INVITE_ORIGINS  exact HTTP origins for enrollment and device access, comma separated (default empty)
+  SMOKEMON_INVITE_ADMINS   direct Tailscale IPv4 addresses for issuing codes, comma separated (unset allows all dashboard peers, empty means CLI only)
   SMOKEMON_UPDATE_ADMINS   direct Tailscale IPv4 addresses for fleet updates and site edits (default empty)
   SMOKEMON_UPDATE_LEGACY   shared-key node=source-ip pairs, comma separated (default empty)
   SMOKEMON_OPERATOR_TOKEN  optional operator credential managed outside the dashboard
@@ -483,13 +501,15 @@ Set `SMOKEMON_PUBLIC_URL` to the base address operators use for incident and nod
 ## Direct operator access
 
 To operate the dashboard without a token from a trusted Mac, put its
-Tailscale IPv4 address in **both** device lists. Add the exact HTTP origin
+Tailscale IPv4 address in both `SMOKEMON_OPERATOR_ADMINS` and
+`SMOKEMON_OPERATOR_DIRECT`. Add the exact HTTP origin
 you open in the browser, including the port. This example uses a hub at
 `100.80.90.10` and a Mac at `100.80.90.11`. Substitute your own addresses
 in the hub service environment and restart `smokemon-hub.service`.
 
 ```text
 SMOKEMON_WEB_INVITE_ORIGINS=http://monitor:8765,http://100.80.90.10:8765
+SMOKEMON_INVITE_ADMINS=100.80.90.11
 SMOKEMON_OPERATOR_ADMINS=100.80.90.11
 SMOKEMON_OPERATOR_DIRECT=100.80.90.11
 ```
@@ -500,8 +520,8 @@ even with the operator token disabled. To keep token management but require
 a token for those actions, omit `SMOKEMON_OPERATOR_DIRECT`.
 
 Only list dedicated single-user devices. Anyone using one inherits its
-permissions. Never list a proxy. When the [private installer](#add-linux-nodes-using-a-group-code)
-is enabled, these origins also allow all dashboard viewers to issue installation codes.
+permissions. Never list a proxy. The example also limits [installation codes](#add-linux-nodes-using-a-group-code)
+to this Mac. Set `SMOKEMON_INVITE_ADMINS=` to keep that action on the hub CLI.
 
 ## Optional operator token
 

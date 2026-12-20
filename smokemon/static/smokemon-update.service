@@ -1,7 +1,7 @@
 [Unit]
 Description=Check for an approved Smokemon node update
 After=network-online.target tailscaled.service
-ConditionPathExists=/etc/smokemon-desk.env
+ConditionPathExists=/etc/smokemon-node.env
 
 [Service]
 Type=oneshot

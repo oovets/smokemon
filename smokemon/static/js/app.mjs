@@ -280,7 +280,7 @@ function Header({ o, fleet }) {
   const known = fleet.filter(n => n.liveness === "live").reduce((k, n) => k + n.open_incidents, 0);
   const trust = hubTrust(o, fleet, S.failure);
   const mode = !o ? "" : o.can_operate && operatorAccess(o) ? "Operator mode" :
-    o.can_invite || o.can_manage_operator ? "Monitoring" : "Read only";
+    o.can_invite || o.can_edit_sites || o.can_manage_operator ? "Monitoring" : "Read only";
   return html`<header inert=${Boolean(S.modalUID && S.incident)}>
   <h1><svg viewBox="0 0 34 34" width="32" height="32" aria-hidden="true"><circle class="ring" cx="17" cy="17" r="15" fill="none" stroke="#1a1915" stroke-width="2.5" />
     <circle class="ring" cx="17" cy="17" r="9" fill="none" stroke="#1a1915" stroke-width="1.5" stroke-dasharray="2 3" />

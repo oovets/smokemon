@@ -37,7 +37,7 @@ def helper(tmp_path):
     helper.ENV.write_text(f"SMOKEMON_NODE=shop-1\nSMOKEMON_DB={helper.DB}\n"
                           "SMOKEMON_HUB_SECRET=private-key\nSMOKEMON_HUB_URL=http://127.0.0.1:8765/ingest\n")
     helper.AGENT.write_bytes(OLD)
-    helper.systemctl = Mock(side_effect=lambda *cmd: b"smokemon-desk" if "User" in cmd else b"0")
+    helper.systemctl = Mock(side_effect=lambda *cmd: b"smokemon-node" if "User" in cmd else b"0")
     return helper
 
 

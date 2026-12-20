@@ -344,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = "http://" + hosts[0].lower()
         return origin if origin in config.WEB_INVITE_ORIGINS else None
 
-    def _invite_origin(self):
+    def _install_origin(self):
         return self._dashboard_origin() if self._install_enabled() else None
 
     def _direct_admin(self, addresses):
@@ -354,16 +354,20 @@ class Handler(BaseHTTPRequestHandler):
                 and not any(name in self.headers for name in ("Forwarded", "X-Forwarded-For", "X-Real-IP")))
 
     def _update_origin(self):
-        return self._invite_origin() if self._direct_admin(config.UPDATE_ADMINS) else None
+        return self._install_origin() if self._direct_admin(config.UPDATE_ADMINS) else None
+
+    def _direct_device(self, addresses):
+        return (self._direct_admin(addresses)
+                and enroll.allowed_address(self.client_address[0])
+                and enroll.allowed_address(self.connection.getsockname()[0])
+                and "Via" not in self.headers
+                and not any(k.lower().startswith("x-forwarded-") for k in self.headers))
+
+    def _invite_device(self):
+        return config.INVITE_ADMINS is None or self._direct_device(config.INVITE_ADMINS)
 
     def _operator_origin(self):
-        if (not self._direct_admin(config.OPERATOR_ADMINS)
-                or not enroll.allowed_address(self.client_address[0])
-                or not enroll.allowed_address(self.connection.getsockname()[0])
-                or "Via" in self.headers
-                or any(k.lower().startswith("x-forwarded-") for k in self.headers)):
-            return None
-        return self._dashboard_origin()
+        return self._dashboard_origin() if self._direct_device(config.OPERATOR_ADMINS) else None
 
     def _operator_status(self, conn):
         device = self._operator_origin() is not None
@@ -462,7 +466,7 @@ class Handler(BaseHTTPRequestHandler):
                     data = _cached(f"overview@{at}", lambda: _ro_call(lambda c: hubapi.overview(c, at, replay=True)), ttl=60)
                 # Permissions belong to this client, never to the shared cached snapshot.
                 reply = {**data, **_ro_call(self._operator_status),
-                         "can_invite": self._invite_origin() is not None,
+                         "can_invite": self._install_origin() is not None and self._invite_device(),
                          "can_edit_sites": at is None and self._update_origin() is not None}
                 return self._send_bytes(200, json.dumps(reply).encode(), "application/json")
             if u.path == "/api/trends":
@@ -547,24 +551,26 @@ class Handler(BaseHTTPRequestHandler):
             _request_sem.release()
 
     def _create_invite(self) -> None:
-        origin = self._invite_origin()
+        origin = self._install_origin()
         if not origin:
             return self._send(404, {"error": "Web invitations are disabled for this dashboard."})
+        if not self._invite_device():
+            return self._send(403, {"error": "Use the dashboard on a device authorized to add nodes."})
         if (self.headers.get_all("Origin") != [origin]
                 or self.headers.get_all("X-Smokemon-Action") != ["invite"]
+                or self.headers.get_all("Sec-Fetch-Site", ["same-origin"]) != ["same-origin"]
                 or self.headers.get_content_type() != "application/json"):
             return self._send(403, {"error": "Generate the code from this dashboard."})
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 2048:
-                return self._send(413, {"error": "Invalid invitation length."})
-            data = json.loads(self.rfile.read(length))
+            data = self._dashboard_json(2048)
             if not isinstance(data, dict) or data.keys() - {"uses", "minutes", "site"}:
                 return self._send(400, {"error": "Invalid invitation options."})
             uses, minutes, site = data.get("uses", 10), data.get("minutes", 60), data.get("site", "")
             with _lock:
                 code, expires = enroll.issue_grant(_conn, uses, minutes, site)
             command = enroll.unattended_command(config.PUBLIC_URL, code)
+        except OverflowError:
+            return self._send(413, {"error": "Invalid invitation length."})
         except (json.JSONDecodeError, UnicodeError, RecursionError):
             return self._send(400, {"error": "Invalid invitation request."})
         except ValueError:

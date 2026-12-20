@@ -24,6 +24,10 @@ def check(page, base):
     page.wait_for_selector("#summary .stat")
     assert not page.locator("[data-invite]:visible").count()
     config.WEB_INVITE_ORIGINS = {base}
+    config.INVITE_ADMINS = {"100.64.1.1"}
+    page.evaluate("refresh()")
+    assert not page.locator("[data-invite]:visible").count()
+    config.INVITE_ADMINS = {"127.0.0.1"}
     page.evaluate("refresh()")
     page.get_by_role("button", name="Add nodes").click()
     form = page.locator("#invite-form")
@@ -84,8 +88,12 @@ def check(page, base):
     })""")
     copy.click()
     assert page.evaluate("window.copied") == field.input_value()
-    page.locator("#invite-done").click()
+    # Losing permission clears the open command and hides both entry points.
+    config.INVITE_ADMINS = set()
+    page.evaluate("refresh()")
     page.wait_for_function("!document.querySelector('#invite-command').value")
+    assert not page.locator("#invite").is_visible()
+    assert not page.locator("[data-invite]:not([hidden])").count()
     assert not errors, errors
 
 

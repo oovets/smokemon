@@ -1,4 +1,4 @@
-"""Root-owned systemd timer helper for a single smokemon-desk installation.
+"""Root-owned systemd timer helper for a single enrolled Smokemon node.
 
 Only the unprivileged collector runs the downloaded archive. A new archive
 cannot replace this helper, the unit, or the enrollment configuration.
@@ -20,12 +20,12 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-SERVICE = "smokemon-desk"
-LOCK = Path("/run/smokemon-desk-install.lock")
-ENV = Path("/etc/smokemon-desk.env")
-DB = Path("/var/lib/smokemon-desk/node.db")
-AGENT = Path("/usr/local/lib/smokemon-desk.pyz")
-BACKUP = Path("/usr/local/lib/smokemon-desk.previous.pyz")
+SERVICE = "smokemon-node"
+LOCK = Path(f"/run/{SERVICE}-install.lock")
+ENV = Path(f"/etc/{SERVICE}.env")
+DB = Path(f"/var/lib/{SERVICE}/node.db")
+AGENT = Path(f"/usr/local/lib/{SERVICE}.pyz")
+BACKUP = Path(f"/usr/local/lib/{SERVICE}.previous.pyz")
 STATE = Path("/var/lib/smokemon-update/job.json")
 LIMIT = 8 * 1024 * 1024
 ERRORS = (OSError, ValueError, KeyError, http.client.HTTPException, subprocess.SubprocessError, RecursionError)

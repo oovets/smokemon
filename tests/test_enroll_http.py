@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import runpy
 import secrets
 import shlex
 import sqlite3
@@ -33,6 +34,7 @@ def request_hub(hub_conn, hub_db, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ENROLL_ARCHIVE", str(archive))
     monkeypatch.setattr(config, "HUB_SECRET", secrets.token_hex(32))
     monkeypatch.setattr(config, "HUB_CACHE_TTL_S", 0)
+    monkeypatch.setattr(config, "INVITE_ADMINS", None)
     monkeypatch.setattr(hub, "_conn", hub_conn)
     monkeypatch.setattr(hub, "_last_prune", 0)
     monkeypatch.setattr(hub, "_ingest_events", deque())
@@ -82,7 +84,7 @@ def test_installer_pins_configured_hub_and_archive_without_leaking_credentials(r
     assert status == 200 and json.loads(reply)["site"] == "lab"
     status, script = request_hub("/install", headers={"Host": "other.invalid"})
     assert status == 200 and config.PUBLIC_URL.encode() in script and b"other.invalid" not in script
-    assert b"smokemon-desk.service" in script and b"User=smokemon-desk" in script
+    assert b"User=smokemon-node" in script and b"EnvironmentFile=/etc/smokemon-node.env" in script
     assert request_hub("/install/smokemon.pyz") == (200, ARCHIVE)
     assert hashlib.sha256(ARCHIVE).hexdigest().encode() in script
     subprocess.run(["bash", "-n"], input=script, check=True, timeout=5)
@@ -206,6 +208,49 @@ def test_web_invites_require_explicit_private_origin_and_json_post(request_hub, 
     assert not json.loads(request_hub("/api/overview")[1])["can_invite"]
     assert request_hub("/api/invites", {}, headers)[0] == 404
     assert hub_conn.execute("SELECT COUNT(*) FROM node_invites").fetchone()[0] == 0
+
+
+def test_web_invite_allowlist_distinguishes_unset_and_empty(monkeypatch):
+    monkeypatch.delenv("SMOKEMON_INVITE_ADMINS", raising=False)
+    assert runpy.run_path(config.__file__)["INVITE_ADMINS"] is None
+    monkeypatch.setenv("SMOKEMON_INVITE_ADMINS", " , ")
+    assert runpy.run_path(config.__file__)["INVITE_ADMINS"] == frozenset()
+    monkeypatch.setenv("SMOKEMON_INVITE_ADMINS", "100.64.1.1, 100.64.1.2")
+    assert runpy.run_path(config.__file__)["INVITE_ADMINS"] == {"100.64.1.1", "100.64.1.2"}
+
+
+def test_invite_admin_is_direct_and_independent_of_updates_and_enrollment(request_hub, hub_conn, monkeypatch):
+    from collections import OrderedDict
+
+    monkeypatch.setattr(config, "HUB_CACHE_TTL_S", 60)
+    monkeypatch.setattr(hub, "_resp_cache", OrderedDict())
+    monkeypatch.setattr(hub, "_resp_cache_locks", {})
+    monkeypatch.setattr(config, "WEB_INVITE_ORIGINS", {config.PUBLIC_URL})
+    monkeypatch.setattr(config, "UPDATE_ADMINS", set())
+    monkeypatch.setattr(config, "INVITE_ADMINS", {"127.0.0.1"})
+    action = {"Origin": config.PUBLIC_URL, "X-Smokemon-Action": "invite"}
+    allowed = json.loads(request_hub("/api/overview")[1])
+    assert allowed["can_invite"] and not allowed["can_edit_sites"]
+    for extra in ({"Forwarded": "for=127.0.0.1"}, {"X-Real-IP": "127.0.0.1"}, {"Via": "proxy"},
+                  {"X-Forwarded-For": "127.0.0.1"}, {"X-Forwarded-Proto": "http"}):
+        assert not json.loads(request_hub("/api/overview", headers=extra)[1])["can_invite"]
+        assert request_hub("/api/invites", {}, action | extra)[0] == 403
+    for extra in ({"Sec-Fetch-Site": "cross-site"}, {"origin": config.PUBLIC_URL}, {"Origin": "null"}):
+        assert request_hub("/api/invites", {}, action | extra)[0] == 403
+    assert request_hub("/api/invites", {}, action | {"Transfer-Encoding": "chunked"})[0] == 400
+    assert not hub_conn.execute("SELECT 1 FROM node_invites").fetchall()
+    status, data = request_hub("/api/invites", {"uses": 1}, action)
+    assert status == 200
+    code = shlex.split(json.loads(data)["command"])[2]
+    monkeypatch.setattr(config, "UPDATE_ADMINS", {"127.0.0.1"})
+    for admins in ({"100.64.1.1"}, set()):
+        monkeypatch.setattr(config, "INVITE_ADMINS", admins)
+        denied = json.loads(request_hub("/api/overview")[1])
+        assert not denied["can_invite"] and denied["can_edit_sites"]
+        assert request_hub("/api/invites", {}, action)[0] == 403
+    assert hub_conn.execute("SELECT COUNT(*) FROM node_invites").fetchone()[0] == 1
+    assert request_hub("/install")[0] == 200
+    assert request_hub("/api/enroll", {"node": "pi", "key": _key(), "code": code})[0] == 200
 
 
 def test_web_invite_embeds_one_grant_enrolls_and_is_never_cached(request_hub, hub_conn, monkeypatch):

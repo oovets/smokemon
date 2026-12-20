@@ -45,6 +45,7 @@ nav:
   - install: INSTALL.md
   - OpenWrt: openwrt.md
   - operations: operations.md
+  - fleet migration: fleet-migration.md
   - storage: storage.md
   - package: package.md
   - probes: probes.md

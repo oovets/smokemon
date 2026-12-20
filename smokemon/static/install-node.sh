@@ -12,7 +12,7 @@ smokemon_install() {
     command -v fping >/dev/null || missing+=' fping'
     command -v ip >/dev/null || missing+=' iproute2'
     command -v iw >/dev/null || missing+=' iw'
-    if [[ -n "$missing" && ! -f /etc/smokemon-desk.env ]]; then
+    if [[ -n "$missing" && ! -f /etc/smokemon-node.env && ! -f /etc/smokemon-desk.env ]]; then
         command -v apt-get >/dev/null || { echo "Install these packages and retry:$missing" >&2; exit 1; }
         # Keep local configuration and leave unrelated service restarts to the
         # operator. Package tools do not need the dashboard's grant pipe.
@@ -48,14 +48,32 @@ HUB = '__HUB_URL__'
 DIGEST = '__SHA256__'
 UNIT = r"""__NODE_UNIT__"""
 UPDATE_FILES = __UPDATE_FILES__
-SERVICE = "smokemon-desk"
-LOCK = Path("/run/smokemon-desk-install.lock")
-ENV = Path("/etc/smokemon-desk.env")
-PENDING = Path("/etc/.smokemon-desk.pending")
-AGENT = Path("/usr/local/lib/smokemon-desk.pyz")
-CLI = Path("/usr/local/bin/smoke-desk")
-UNIT_PATH = Path("/etc/systemd/system/smokemon-desk.service")
-DATA = Path("/var/lib/smokemon-desk")
+
+
+def service_name():
+    # Older curl installations share the same updater. Keep the existing
+    # account, key, journal and paths, including a half-finished registration.
+    def present(name):
+        return any(os.path.lexists(p) for p in (
+            f"/etc/{name}.env", f"/etc/.{name}.pending", f"/etc/systemd/system/{name}.service",
+            f"/usr/local/lib/{name}.pyz", f"/var/lib/{name}/node.db",
+        ))
+
+    if present("smokemon-desk"):
+        if present("smokemon-node"):
+            sys.exit("Found both node installations. Resolve the conflicting services before enrolling.")
+        return "smokemon-desk"
+    return "smokemon-node"
+
+
+SERVICE = service_name()
+LOCK = Path(f"/run/{SERVICE}-install.lock")
+ENV = Path(f"/etc/{SERVICE}.env")
+PENDING = Path(f"/etc/.{SERVICE}.pending")
+AGENT = Path(f"/usr/local/lib/{SERVICE}.pyz")
+CLI = Path("/usr/local/bin") / SERVICE.replace("smokemon-", "smoke-")
+UNIT_PATH = Path(f"/etc/systemd/system/{SERVICE}.service")
+DATA = Path(f"/var/lib/{SERVICE}")
 DB = DATA / "node.db"
 DEST = HUB + "/ingest"
 
@@ -130,9 +148,9 @@ def enroll(node, code_file):
     if status == 409:
         sys.exit("That name is already in use. Retry with --node UNIQUE_NAME.")
     if status == 403:
-        sys.exit("This installation key was revoked or belongs to another node. Check sudo smoke-invite --list on desk.")
+        sys.exit("This installation key was revoked or belongs to another node. Check sudo smoke-invite --list on the hub.")
     if status == 401:
-        sys.exit("Installation code rejected. Check its expiration and remaining uses on desk.")
+        sys.exit("Installation code rejected. Check its expiration and remaining uses on the hub.")
     if status != 200:
         sys.exit(f"Registration failed (HTTP {status}). Check the hub and retry.")
     reply = json.loads(result)
@@ -175,7 +193,7 @@ export SMOKEMON_DB={DB}
 export SMOKEMON_HUB_DB={DATA}/hub.db
 exec /usr/bin/python3 -I {AGENT} cli "$@"
 """.encode(), 0o755)
-    publish(UNIT_PATH, UNIT.rstrip().encode() + b"\n", 0o644)
+    publish(UNIT_PATH, UNIT.replace("smokemon-node", SERVICE).rstrip().encode() + b"\n", 0o644)
     publish(ENV, f"""SMOKEMON_NODE={node}
 SMOKEMON_ENV_FILE={ENV}
 SMOKEMON_DB={DB}
@@ -198,7 +216,7 @@ def verify(node, since):
     os.setuid(account.pw_uid)
     dest = "h" + hashlib.sha1(DEST.encode()).hexdigest()[:12]  # config.hub_dest
     deadline = time.monotonic() + 80
-    print("Waiting for desk to acknowledge a heartbeat...", flush=True)
+    print(f"Waiting for {HUB} to acknowledge a heartbeat...", flush=True)
     while True:
         try:
             with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
@@ -208,12 +226,12 @@ def verify(node, since):
                 ).fetchone()
             if row and row[0] >= since and -60 <= time.time() - row[0] <= (row[1] or 300) + 90:
                 run("systemctl", "is-active", "--quiet", SERVICE)
-                print(f"OK  {node} is reporting to desk. {HUB}/#node={node}")
+                print(f"OK  {node} is reporting to {HUB}/#node={node}")
                 return
         except sqlite3.Error:
             pass  # first startup may still be creating tables
         if time.monotonic() >= deadline:
-            sys.exit(f"No recent confirmation from desk. Check sudo -u {SERVICE} smoke-desk doctor and journalctl -u {SERVICE}.")
+            sys.exit(f"No recent confirmation from {HUB}. Check sudo -u {SERVICE} {CLI.name} doctor and journalctl -u {SERVICE}.")
         time.sleep(1)
 
 
@@ -250,7 +268,7 @@ def main():
             install(node, args)
         if UPDATE_FILES:
             for dest, data in UPDATE_FILES.items():
-                publish(Path(dest), data, 0o644)
+                publish(Path(dest), data.replace(b"smokemon-node", SERVICE.encode()), 0o644)
             run("systemctl", "daemon-reload")
             run("systemctl", "enable", "--now", "smokemon-update.timer")
         verify(node, since)

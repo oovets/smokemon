@@ -3,6 +3,10 @@
 ```text
 == unreleased ==
 
+- plan a clean fleet migration with read-only checks, site matching and
+  resumable retirement and enrollment. new installs use smokemon-node.
+- limit dashboard installation codes to approved devices with
+  SMOKEMON_INVITE_ADMINS.
 - compare up to a year of node trends. keep five-minute summaries for
   seven days, hourly summaries for 90 days and daily summaries for 365 days.
 - inspect temperatures, clocks, power and cooling in the hardware tab.
