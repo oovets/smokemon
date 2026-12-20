@@ -142,6 +142,13 @@ def test_bad_path(changes):
 
 
 def test_router_path_heartbeat_and_context(receiver, monkeypatch):
+    from smokemon import evidence
+
+    def forbidden(*args):
+        pytest.fail("The receiver cannot describe its own hardware or processes as the router's")
+
+    monkeypatch.setattr(evidence, "capture", forbidden)
+    monkeypatch.setattr(evidence, "heartbeat", forbidden)
     s = openwrt.parse(encode(**path_sample(ping_loss_pct=33.3333, ping_late_pct=33.3333,
                                          ping_gateway_late_pct=66.6667, ping_rtt_ms=40, ping_rtt_mean_ms=40)))
     for now in range(0, 180, 60):

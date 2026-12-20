@@ -617,3 +617,37 @@ label.inline{display:inline-flex;align-items:center;gap:8px;font:500 12px var(--
   .route-card .actions,.rule-row .actions{gap:6px}
   .route-editor{padding:14px}
 }
+
+/* Compare the same interval across all visible series. */
+#trend-node{max-width:min(100%,250px)}
+.trend-group>h4{margin:24px 0 0;padding:10px 0;border-bottom:2px solid var(--ink)}
+.trend-inspector{display:flex;align-items:center;gap:12px;padding:8px 0;background:var(--paper-hi);border-block:1px solid var(--rule);margin-top:16px}
+.trend-inspector input{flex:1;min-width:60px;padding:0;accent-color:var(--alarm-line)}
+.trend-inspector b{font:500 13px var(--mono);min-width:158px}
+.trend-row .mono{font-size:12px;overflow-wrap:anywhere}
+.trend-row .bars{cursor:crosshair}
+.bars i.inspect{background-color:var(--alarm-line);box-shadow:0 -46px 0 46px var(--alarm-shade);clip-path:inset(-46px 0 0)}
+.bars i.gap.inspect{background:var(--warn-stripe)}
+.snapshots details{border-bottom:1px solid var(--rule-2)}
+.snapshots summary{cursor:pointer;padding:12px 0}
+.snapshots time{font:500 13px var(--mono);margin:0 12px}
+.snapshot-part{padding-block:8px}
+.snapshot-part .muted{margin:6px 0;font-size:13px}
+#incident-body .snapshot-part .kv{margin:8px 0;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+.snapshot-part .kv:empty{display:none}
+.processes{min-width:0;table-layout:fixed;margin:8px 0;font:500 13px/1.4 var(--mono)}
+.processes td,.processes th{padding:8px;text-align:right;overflow-wrap:anywhere}
+.processes td:first-child,.processes th:first-child{text-align:left;width:39%}
+.processes tbody tr:first-child{background:var(--paper-lo)}
+@media(max-width:600px){
+  .trend-row{grid-template-columns:78px minmax(0,1fr) 68px;gap:6px}
+  .trend-row>span:first-child,.trend-row .mono{font-size:11px}
+  .trend-row .bars{gap:0}
+  .trend-inspector{flex-wrap:wrap;justify-content:space-between}
+  .trend-inspector input{order:3;flex:0 0 100%}
+  .trend-inspector b{min-width:0}
+  .trend-inspector button{padding:6px}
+  .processes td,.processes th{padding:6px 3px;font-size:11px;letter-spacing:0}
+  .processes td:first-child,.processes th:first-child{width:32%}
+  .snapshots summary .muted{display:block;margin:8px 0 0 18px;font-size:12px}
+}

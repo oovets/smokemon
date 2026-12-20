@@ -35,7 +35,7 @@ _BODY = {
                  "value REAL, threshold REAL, baseline REAL, baseline_mad REAL, z REAL, "
                  "peak_mode TEXT, worst_value REAL, comparison_direction TEXT, "
                  "opened_ts REAL, duration_s REAL, n_samples INTEGER, detail TEXT, "
-                 + _PING_DDL,
+                 + _PING_DDL + ", diagnostics_json TEXT",
     # Evidence samples around an incident. phase: pre (from the in-memory ring at trip time) |
     # during (decimated) | post (recovery tail). Joined to incidents on (node, uid), NOT on a
     # rowid FK: the hub does not remap ids for this table, so a rowid reference would be
@@ -59,7 +59,7 @@ _BODY = {
                   "ping_late_pct REAL, ping_gateway_loss_pct REAL, ping_gateway_late_pct REAL, wifi_json TEXT, "
                   + _PING_DDL
                   # The hop past the gateway (opt-in "hop" target): address, mean loss, median RTT.
-                  + ", ping_hop TEXT, ping_hop_loss_pct REAL, ping_hop_rtt_ms REAL",
+                  + ", ping_hop TEXT, ping_hop_loss_pct REAL, ping_hop_rtt_ms REAL, hardware_json TEXT",
     # event-driven, capped, redacted log tails (opt-in). reason = what triggered the capture;
     # dropped = bytes skipped by the drop-oldest cap; excerpt = redacted text (wire-gzipped by
     # the shipper). Written only on incident, never as a stream.
@@ -303,6 +303,8 @@ def init_hub(conn: sqlite3.Connection) -> None:
         "id INTEGER PRIMARY KEY CHECK(id=1), digest BLOB, revision INTEGER NOT NULL);")
     conn.commit()
     ensure_body_columns(conn)
+    from . import kpi
+    kpi.install(conn)
     # Give the planner stats so it picks the loose-index scan over a full (node,ts) scan for the
     # latest-value queries. analysis_limit caps the sampling so this stays cheap even on a large
     # hub DB (a few hundred index rows per table, not a full ANALYZE).

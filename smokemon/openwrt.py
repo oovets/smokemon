@@ -166,7 +166,8 @@ def record(conn, s: dict, prev: dict | None, now: float) -> None:
     measurements.append(("app.conntrack", "router", 100 * used / limit if limit and used is not None else None))
     for signal, entity, value in measurements:
         peers = [p for p in context if p[0] != signal and p[2] is not None] if signal.startswith("ping.") else ()
-        incidents.evaluate(conn, signal, entity, value, now, context=peers)
+        # The receiver's /proc and sysfs describe the hub, never the router.
+        incidents.evaluate(conn, signal, entity, value, now, context=peers, local=False)
     faults = [key for key in ("mem_available_kb", "cpu_total_ticks", "cpu_busy_ticks", "ping_loss_pct", *STATUS)
               if s.get(key) is None]
     if loss is not None and loss < 100 and rtt is None:
@@ -260,7 +261,7 @@ def run(server: socket.socket, conn) -> None:
                     core.log(f"openwrt: rejected request or lost reply ({type(exc).__name__})")
         now = time.monotonic()
         if now >= maintenance:
-            incidents.apply(conn, detect.sweep(now, time.time()))
+            incidents.apply(conn, detect.sweep(now, time.time()), local=False)
             baseline.maybe_flush(conn, time.time())
             maintenance = now + 30
         if now >= prune_at and config.RETENTION_DAYS > 0:

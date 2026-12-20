@@ -21,7 +21,7 @@ import html
 import re
 import time
 
-from . import analyze, config, current, query, sites, triage
+from . import analyze, config, current, evidence, query, sites, triage
 
 # Heartbeat multiples rather than absolute seconds: the node carries its own interval in the
 # row, so a node deliberately running a slower heartbeat is not declared dead by a hub-side
@@ -313,7 +313,7 @@ def overview(conn, now=None, replay=False):
     }
 
 
-def incident_detail(conn, uid: str, now: float | None = None) -> dict | None:
+def incident_detail(conn, uid: str, now: float | None = None, *, replay=False) -> dict | None:
     """One incident with the window captured around it.
 
     The samples are the whole point: baseline before the anomaly began, the onset, a decimated
@@ -325,36 +325,40 @@ def incident_detail(conn, uid: str, now: float | None = None) -> dict | None:
     found = query.load_incidents(conn, 0, now, uid=uid)
     if not found:
         return None
-    inc = _decorate(found[0], _snapshot(conn, now))
+    inc = _decorate(found[0], _snapshot(conn, now, replay=replay))
     inc["acknowledged"] = triage.acknowledged(conn, uid)
     inc["notes"] = triage.notes(conn, uid)
     samples = query.load_incident_samples(conn, uid, inc["node"])
+    if replay:
+        samples = [s for s in samples if s["ts"] <= now]
     phases: dict[str, list] = {"pre": [], "during": [], "post": []}
     for s in samples:
         phases.setdefault(s["phase"], []).append(s)
-    evidence = [
+    logs = [
         {"ts": t, "source": s, "path": p, "reason": r, "bytes": b, "dropped": d, "excerpt": x}
         for (t, s, p, r, b, d, x) in _rows(
             conn,
-            "SELECT ts,source,path,reason,bytes,dropped,excerpt FROM log_excerpts WHERE uid=? AND node=? ORDER BY ts",
-            (uid, inc["node"]),
+            "SELECT ts,source,path,reason,bytes,dropped,excerpt FROM log_excerpts WHERE uid=? AND node=? AND ts<=? ORDER BY ts",
+            (uid, inc["node"], now),
         )
     ]
     context = phases.get("context", [])
-    finding, step = analyze.diagnosis(inc, context)
+    snapshots = evidence.detail(conn, inc["node"], uid, now)
+    finding, step = analyze.diagnosis(inc, context, snapshots)
     events = [
         {"ts": t, "source": source, "event": event, "detail": text}
         for t, source, event, text in _rows(
             conn,
-            "SELECT ts,source,event,detail FROM ext_events WHERE node=? AND uid=? ORDER BY ts DESC LIMIT 50",
-            (inc["node"], uid),
+            "SELECT ts,source,event,detail FROM ext_events WHERE node=? AND uid=? AND ts<=? ORDER BY ts DESC LIMIT 50",
+            (inc["node"], uid, now),
         )
     ]
     return {
         **inc,
         "samples": [s for s in samples if s["phase"] != "context"],
         "phases": phases,
-        "evidence": evidence,
+        "evidence": logs,
+        "diagnostics": snapshots,
         "context": context,
         "finding": finding,
         "step": step,
@@ -665,36 +669,6 @@ FAVICON_SVG = (
 
 
 def trends(conn, node, hours=168.0, now=None):
-    """Fixed-cost response from sparse heartbeat summaries, with gaps left explicit."""
-    now = time.time() if now is None else now
-    hours = max(1.0, min(2160.0, hours))
-    since = now - hours * 3600
-    import math
-
-    bucket = max(300, math.ceil(hours * 3600 / 96))
-    count = math.ceil(hours * 3600 / bucket)
-    late = "avg(ping_late_pct)" if "ping_late_pct" in query._heartbeat_cols(conn) else "NULL"
-    rows = conn.execute(
-        f"""SELECT min(?,cast((ts-?)/? AS INTEGER)), count(*), avg(ping_loss_pct), avg(ping_rtt_ms),
-                  avg(cpu_pct), max(temp_c), max(disk_used_pct), max(mem_used_pct), max(db_mb),
-                  sum(signal_drops_interval), max(agent_uptime_s), {late}
-           FROM heartbeats WHERE node=? AND ts BETWEEN ? AND ? GROUP BY 1 ORDER BY 1""",
-        (count - 1, since, bucket, node, since, now),
-    )
-    fields = ("bucket", "heartbeats", "loss", "rtt", "cpu", "temp", "disk", "mem", "db", "drops", "uptime", "late")
-    points = [dict(zip(fields, r)) for r in rows]
-    frequent = conn.execute(
-        """SELECT signal, entity, count(DISTINCT uid), max(ts) FROM incidents
-           WHERE node=? AND ts BETWEEN ? AND ? AND transition IN ('open','reopen')
-           GROUP BY signal,entity ORDER BY 3 DESC,4 DESC LIMIT 10""",
-        (node, since, now),
-    )
-    return {
-        "node": node,
-        "since": since,
-        "until": now,
-        "bucket_s": bucket,
-        "bucket_count": count,
-        "points": points,
-        "recurring": [dict(signal=s, entity=e, count=n, last=t) for s, e, n, t in frequent],
-    }
+    """Serve the same bounded chart contract over recent and compacted measurements."""
+    from . import kpi
+    return kpi.trends(conn, node, hours, now)

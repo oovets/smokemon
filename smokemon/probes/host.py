@@ -17,13 +17,8 @@ Tiers (gated by internal timers inside collect() so callers stay simple):
   slow (every 5 min):  vcgencmd get_throttled (Pi)
   vslow (every 60 min):SD-card wear-level (mmcblk* life_time)
 
-The tcp/conntrack and Jetson rail helpers are kept because tests still exercise them and a
-future rule could wire them into the detector.
-
-The top-N process scan was deleted outright rather than kept dormant. Its shape belonged to
-the old model -- five rows every 30s forever, in the hope someone looks back. The
-incident-model version of "what was hogging the CPU" is evidence captured once at trip time,
-which is a different feature, not a re-wiring of that function."""
+The diagnostics probe uses the TCP/conntrack reader and samples processes only around
+resource incident transitions. The hardware probe reuses the thermal and throttle readings."""
 
 import glob
 import os
@@ -34,6 +29,7 @@ import subprocess
 import time
 
 from .. import events, incidents
+from . import diagnostics
 
 _CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 _PAGE = resource.getpagesize()
@@ -452,7 +448,8 @@ def collect(conn) -> None:
     oom = _oom_count_linux()
     # Slow tier: vcgencmd is ~30ms, only worth probing every few minutes
     pi_bits: int | None = None
-    if ts - _slow_last >= _SLOW_INTERVAL:
+    poll_pi = ts - _slow_last >= _SLOW_INTERVAL
+    if poll_pi:
         _slow_last = ts
         pi_bits = _pi_throttle_bits()
 
@@ -473,6 +470,7 @@ def collect(conn) -> None:
         "ts": ts, "cpu_pct": cpu_pct, "load1": load1, "mem_used_pct": mem_used,
         "swap_used_pct": swap_used, "temp_c": temp_c, "psi_cpu": psi_cpu, "psi_mem": psi_mem,
         "psi_io": psi_io, "throttle_bits": pi_bits, "disks": disks,
+        "zones": zones, "throttle_count": throttle, "pi_bits": pi_bits if poll_pi else _LAST.get("pi_bits"),
         "rss_mb": (self_proc or {}).get("rss_mb"),
         "self_cpu_pct": (self_proc or {}).get("cpu_pct"),
         "write_mb_day": (self_proc or {}).get("write_mb_day"),
@@ -486,6 +484,7 @@ def collect(conn) -> None:
     incidents.evaluate(conn, "host.swap", "", swap_used, ts)
     incidents.evaluate(conn, "host.psi_cpu", "", psi_cpu, ts)
     incidents.evaluate(conn, "host.psi_io", "", psi_io, ts)
+    diagnostics.prepare_processes()
     for d in disks:
         incidents.evaluate(conn, "disk.used_pct", d["mount"], d.get("used_pct"), ts)
         incidents.evaluate(conn, "disk.inode_used_pct", d["mount"], d.get("inode_used_pct"), ts)

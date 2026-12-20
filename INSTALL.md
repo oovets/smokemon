@@ -229,10 +229,19 @@ offline longer than the retention window can therefore miss history.
 
 # Configuration
 
-Installed services read `/etc/smokemon.env`. Restart the service after changes.
+Standard installations read `/etc/smokemon.env`. Nodes enrolled with the web
+installer read `/etc/smokemon-desk.env`. Restart the corresponding service after changes.
 A node reload also picks up changes to hub URLs and credentials. Where the
 installer uses different values, defaults below refer to running the modules
 directly from a checkout.
+
+From 0.22, Linux nodes include extra sensor readings in heartbeats and
+diagnostic snapshots in relevant incidents. Process snapshots include names,
+PIDs, CPU use and resident memory. Command arguments and environment variables
+stay on the node. To disable any category, set its switch below to `0` in
+the node's environment file and restart `smokemon-desk.service` for enrolled
+nodes or `smokemon.service` for standard installations. Existing records follow
+the [retention policy](docs/storage.md).
 
 <details markdown="1">
 <summary><b>All SMOKEMON_* environment variables</b> (click to expand)</summary>
@@ -269,6 +278,9 @@ Wi-Fi and host probes
   SMOKEMON_WIFI            1/0 enable WiFi probe  (default 1)
   SMOKEMON_WIFI_INTERVAL   seconds/radio sample   (default 10, minimum 1)
   SMOKEMON_HOST_INTERVAL   seconds/sample         (default 30)
+  SMOKEMON_HARDWARE        extra sensors in heartbeats and host incidents (default 1)
+  SMOKEMON_INCIDENT_PROCESSES  top processes during resource incidents    (default 1)
+  SMOKEMON_INCIDENT_NETWORK    network and radio incident snapshots       (default 1)
   SMOKEMON_THROTTLE_TEMP   degC throttle ceiling; detect.RULES derives host.temp's trip/clear
                            from it, so a different SoC moves both by moving this one number
                            (default 80)
@@ -321,7 +333,7 @@ retention
   SMOKEMON_RETENTION_DAYS      local node retention (default 14 days, 0 disables pruning)
   SMOKEMON_PRUNE_INTERVAL      node sweep interval (default 86400 seconds)
   SMOKEMON_PRUNE_VACUUM        standalone prune module only, 1 also runs VACUUM (default 0)
-  SMOKEMON_HUB_RETENTION_DAYS  hub retention (fresh install 90, unset or 0 disables pruning)
+  SMOKEMON_HUB_RETENTION_DAYS  raw hub data (fresh install 90, unset or 0 disables raw pruning)
   SMOKEMON_HUB_PRUNE_BATCH     maximum rows inspected per table per pass (default 1000)
   SMOKEMON_HUB_PRUNE_INTERVAL  hub sweep interval in seconds (default 60, minimum 5)
 
@@ -608,6 +620,7 @@ The hub listens on 8765/tcp. Writes go to `POST /ingest` with the `X-Smokemon-Ke
 | `GET /health` | `{"ok": true, ...}` |
 | `GET /metrics` | prometheus / openmetrics |
 | `GET /api/wifi` | Wi-Fi fleet and 24-hour site ranking. Add `?node=NAME&hours=168` for one node's history (24, 168 or 720 hours). |
+| `GET /api/hardware` | Latest sensor readings, report time and available inventory per node |
 | `POST /api/sites` | Save site assignments from an authorized dashboard. Send `changes` with `node`, `site` and the last seen `site_revision` as `revision`. A stale revision rejects the whole batch with 409. |
 | `GET /api/alerts` | Tracked alerts, delivery status and maintenance windows |
 | `GET /api/integrations` | Public destination metadata, rules and delivery history |
@@ -617,8 +630,10 @@ The hub listens on 8765/tcp. Writes go to `POST /ingest` with the `X-Smokemon-Ke
 | `POST /api/alert-rules` | Operator actions `save`, `enabled`, `delete`, `preview` |
 | `GET /api/*` | `overview` `storage` `trends` `nodes` `fleet` `incidents` `incident` `density` `logs` `inventory` `hub-health` `cost` `ingest-rate` |
 
-Use `/api/incident?uid=UID` for detail and `/api/trends?node=NAME` for
-heartbeat summaries. The incident feed accepts `scope=active`, `scope=history`
+Use `/api/incident?uid=UID` for detail including diagnostic snapshots and
+`/api/trends?node=NAME&hours=8760` for up to a year of heartbeat summaries.
+Both endpoints and `/api/hardware` accept `at=UNIX_SECONDS` for replay.
+The incident feed accepts `scope=active`, `scope=history`
 or `scope=all` and applies `limit` and `offset` within the chosen scope.
 
 Use the same severity threshold on the hub and in digest notifications.
@@ -664,15 +679,15 @@ database generation and source ID.
 
 | Table | Contents |
 | --- | --- |
-| `incidents` | Append-only transitions and selected updates with thresholds, severity and baseline |
+| `incidents` | Append-only transitions, selected updates, thresholds, severity, baseline and optional diagnostic snapshots |
 | `incident_samples` | Bounded before, during, recovery and same-cycle context samples |
-| `heartbeats` | Agent liveness, site, coverage and slow trends |
+| `heartbeats` | Agent liveness, site, coverage, slow trends and optional sensor readings |
 | `ext_events` | Probe failures, recoveries and other changes |
 | `device_facts` | Inventory changes |
 | `log_excerpts` | Optional capped, redacted log tails |
 
 The node also stores local detector state and delivery cursors. The hub maintains
-a current-state index, delivery receipts, ingest accounting and operator records.
+a current-state index, KPI summaries, delivery receipts, ingest accounting and operator records.
 SQLite reuses freed pages inside the file. The file can stay large after a sweep.
 See [Storage, upgrades and recovery](docs/storage.md) for measurements and cleanup.
 

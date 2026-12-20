@@ -11,6 +11,7 @@ import { get } from "./api.mjs";
 import { DensitySection } from "./density.mjs";
 import { FleetView } from "./fleet.mjs";
 import { clock, exactTime, num } from "./format.mjs";
+import { HardwareSection } from "./hardware.mjs";
 import { HealthSection } from "./health.mjs";
 import { html, render, useEffect, useRef } from "./html.mjs";
 import { alarmPeriods, incidentView } from "./incident.mjs";
@@ -30,11 +31,11 @@ import { loadUpdates } from "./updates.mjs";
 import { WifiSection } from "./wifi.mjs";
 
 const VIEWS = [["overview", "Overview"], ["incidents", "Incidents"], ["fleet", "Sites & nodes"],
-  ["wifi", "Wi-Fi"], ["history", "History"], ["trends", "Trends"], ["density", "Density"], ["logs", "Events"],
+  ["wifi", "Wi-Fi"], ["hardware", "Hardware"], ["history", "History"], ["trends", "Trends"], ["density", "Density"], ["logs", "Events"],
   ["alerts", "Alerts"], ["integrations", "Integrations"], ["health", "Hub trust"]];
 // Second key after "g" for each tab.
 const GOTO = {o: "overview", i: "incidents", n: "fleet", h: "history", t: "trends", d: "density",
-  w: "wifi", e: "logs", a: "alerts", r: "integrations", u: "health"};
+  w: "wifi", b: "hardware", e: "logs", a: "alerts", r: "integrations", u: "health"};
 const PAGE_SIZE = 50;
 
 // Colour theme: "auto" follows the system; the choice is kept per browser.
@@ -52,6 +53,7 @@ const S = {
   view: "overview", node: "", modalUID: "", parentHash: "#overview", offset: 0,
   version: 0, refreshing: false, failure: "", incidentWarning: "",
   filter: "", histHours: "24", trendNode: "", trendHours: "168",
+  hardware: /** @type {any} */ (null),
   wifi: /** @type {any} */ (null), wifiHours: "24",
   routing: /** @type {any} */ (null),
   updates: /** @type {any} */ (null),
@@ -104,6 +106,7 @@ async function loadMarks(id) {
 async function loadTrends(id) {
   const target = S.node || S.trendNode || S.fleet[0]?.node;
   if (!target || !S.fleet.some(n => n.node === target)) { S.trendNode = ""; S.trends = null; return; }
+  if (S.trendNode !== target) S.trends = null;
   S.trendNode = target;
   const data = await get("/api/trends?" + new URLSearchParams({node: target, hours: S.trendHours}));
   if (id !== S.version) return;
@@ -142,7 +145,7 @@ async function refresh() {
     paint();
     if (S.modalUID) {
       const uid = S.modalUID;
-      const i = await get("/api/incident?uid=" + encodeURIComponent(uid));
+      const i = await get("/api/incident?uid=" + encodeURIComponent(uid) + (S.at ? "&at=" + S.at : ""));
       if (id !== S.version || uid !== S.modalUID) return;
       S.incident = i;
       S.incidentWarning = "";
@@ -157,6 +160,10 @@ async function refresh() {
     }
     if (S.view === "trends") await loadTrends(id);
     if (S.view === "wifi") await loadWifi(id);
+    if (S.view === "hardware") {
+      const hardware = await get("/api/hardware" + (S.at ? "?at=" + S.at : ""));
+      if (id === S.version) S.hardware = hardware;
+    }
     if (S.view === "density") S.density = await get("/api/density?hours=168");
     if (S.view === "logs") S.logs = await get("/api/logs?hours=24&severity=elevated");
     if (S.view === "alerts" || S.view === "integrations") {
@@ -172,6 +179,7 @@ async function refresh() {
     S.failure = "Could not refresh. Displayed data may be stale. " + error.message;
     if (S.view === "fleet") S.updates = null;
     if (S.modalUID) S.incidentWarning = S.failure;
+    else if (S.view === "hardware") S.hardware = {error: "Hardware measurements unavailable. Retrying on refresh."};
     else if (S.view === "wifi") S.wifi = {error: "Wi-Fi measurements unavailable. Retrying on refresh."};
   } finally {
     if (id === S.version) { S.refreshing = false; paint(); }
@@ -196,10 +204,10 @@ function route() {
     S.parentHash = "#" + hash;
     S.view = mode === "node" ? "incidents" : mode === "trend" ? "trends" :
       VIEWS.some(([v]) => v === mode) ? mode : "overview";
-    S.node = ["node", "history", "trend", "wifi"].includes(mode) ? name : "";
-    S.wifi = null;
+    S.node = ["node", "history", "trend", "wifi", "hardware"].includes(mode) ? name : "";
+    S.wifi = S.hardware = S.trends = null;
     S.updates = null;
-    if (S.view === "wifi") window.scrollTo(0, 0);
+    if (S.view === "wifi" || S.view === "hardware") window.scrollTo(0, 0);
     S.offset = 0;
     S.filter = "";
     S.table = null;
@@ -227,6 +235,7 @@ function paletteItems() {
       hint: m.severity, run: go("incident=" + enc(m.uid))})),
     ...S.fleet.map(n => ({group: "Nodes", label: n.node, hint: [n.site, n.state].filter(Boolean).join(" · "), run: go("node=" + enc(n.node))})),
     ...S.fleet.map(n => ({group: "Trends", label: n.node + " trends", run: go("trend=" + enc(n.node))})),
+    ...S.fleet.map(n => ({group: "Hardware", label: n.node + " hardware", hint: n.site || "sensors", run: go("hardware=" + enc(n.node))})),
     ...S.fleet.map(n => ({group: "Wi-Fi", label: n.node + " Wi-Fi", hint: n.site || "wifi", run: go("wifi=" + enc(n.node))})),
     {group: "Actions", label: "Copy link to this view", run: () => copyText(location.href)},
     {group: "Actions", label: "Refresh now", run: () => refresh()},
@@ -351,8 +360,10 @@ function App() {
   <${WifiSection} on=${view === "wifi"} fleet=${fleet} target=${S.node} hours=${S.wifiHours} data=${S.wifi}
     onNode=${v => goto(v ? "wifi=" + encodeURIComponent(v) : "wifi")}
     onHours=${v => { S.wifiHours = v; S.wifi = null; paint(); refresh(); }} />
+  <${HardwareSection} on=${view === "hardware"} fleet=${fleet} target=${S.node} data=${S.hardware}
+    onNode=${v => goto(v ? "hardware=" + encodeURIComponent(v) : "hardware")} />
   <${TrendsSection} on=${view === "trends"} fleet=${fleet} target=${S.trendNode} hours=${S.trendHours} data=${S.trends}
-    onNode=${v => { location.hash = "trend=" + encodeURIComponent(v); }} onHours=${v => { S.trendHours = v; refresh(); }} />
+    onNode=${v => { location.hash = "trend=" + encodeURIComponent(v); }} onHours=${v => { S.trendHours = v; S.trends = null; paint(); refresh(); }} />
   <${DensitySection} on=${view === "density"} data=${S.density} />
   <${LogsSection} on=${view === "logs"} data=${S.logs} />
   <${AlertsSection} on=${view === "alerts"} data=${S.alerts} fleet=${fleet} routing=${S.routing} onDone=${refresh} />

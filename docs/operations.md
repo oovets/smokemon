@@ -167,6 +167,12 @@ sudo -u smokemon smoke doctor
 
 ## Coverage and trends
 
+Open **Trends**, select a node and choose **Last 90 days** or **Last year**
+to compare network quality, load and temperatures. Averages use only reports
+that include the measurement. Wi-Fi history here covers the active interface.
+The hub [summarizes older readings](storage.md#kpi-history) independently of
+the raw data retention window.
+
 The existing heartbeat carries the site, names of currently failing probes and the
 number of feeds dropped since the previous heartbeat. From 0.17, `ping_loss_pct`
 and `ping_late_pct` average the loss and late percentages for targets other
@@ -190,6 +196,25 @@ In the incident view, shading indicates when an alarm was open. Reopenings
 reuse the same history within the configured window. The full span includes
 closed intervals. Dots show retained readings. A blank interval has no
 saved sample, so it cannot establish a recovery.
+
+### Hardware and incident diagnostics
+
+Open **Hardware** or press `g b` to find hot nodes by site or platform.
+The hottest sensor may be on the board. Select a node to check individual
+temperatures, CPU and GPU clocks, fan speed, power and throttling where the
+driver reports them. Check the report time before acting on a stale reading.
+
+On Linux nodes running 0.22 or later, open an incident and expand **Incident
+diagnostics** to compare opening, reopening and recovery. The panel shows up
+to 12 recent snapshots. Older incidents can lack these measurements.
+
+- For ping, Wi-Fi and network faults, compare traffic on the selected interface
+  with recent radio conditions. TCP retransmissions, resets, UDP errors and
+  connection tracking cover the whole node. Other applications can affect them.
+- For heat, CPU or I/O pressure, memory or swap incidents, check up to five
+  processes ranked by CPU or resident memory. One fully used core counts as
+  100%. A short incident may lack a second CPU sample, so the list uses
+  resident memory alone. Access limits can hide processes from the service.
 
 ### Reproduce a delayed reply on Linux
 

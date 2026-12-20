@@ -26,7 +26,7 @@ import os
 import statistics
 import time
 
-from . import __version__, config, core, incidents, schema, signals
+from . import __version__, config, core, evidence, incidents, schema, signals
 
 _started_wall = time.time()
 _started_mono = time.monotonic()
@@ -141,6 +141,7 @@ def collect(conn) -> None:
         "signal_drops_interval": drops - _last_drops if drops >= _last_drops else drops,
         "probe_faults": ",".join(sorted(errors)) or None,
         "site": config.SITE or None,
+        "hardware_json": evidence.heartbeat(),
         "wifi_json": json.dumps(wireless, separators=(",", ":"), allow_nan=False) if wireless else None,
         **ping_summary,
         "ver": __version__,

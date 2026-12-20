@@ -19,8 +19,11 @@ from . import (
     core,
     delivery,
     enroll,
+    evidence,
+    hardwareapi,
     hubapi,
     integrations,
+    kpi,
     notify,
     operators,
     routing,
@@ -94,6 +97,7 @@ def _insert_std(conn, table, node, columns, rows, generation="legacy", scoped=Fa
         raise ValueError("invalid column list")
     body = [c for c in schema.columns(table) if c in columns]
     idx = [columns.index(c) for c in body]
+    snapshots = [(i, c) for i, c in enumerate(body, 3) if c in ("diagnostics_json", "hardware_json")]
     id_i = columns.index("id")
     node_i = columns.index("node") if "node" in columns else None
     insert_cols = ["node", "generation", "src_id", *body]
@@ -108,7 +112,10 @@ def _insert_std(conn, table, node, columns, rows, generation="legacy", scoped=Fa
             raise PermissionError("row belongs to a different node")
         if not isinstance(r[id_i], int) or r[id_i] <= 0 or not row_node:
             raise ValueError("invalid delivery identity")
-        return [row_node, generation, r[id_i], *(r[i] for i in idx), table]
+        args = [row_node, generation, r[id_i], *(r[i] for i in idx), table]
+        for i, column in snapshots:
+            args[i] = evidence.incoming(column, args[i])
+        return args
 
     return conn.executemany(sql, (_row_args(r) for r in rows)).rowcount
 
@@ -185,13 +192,15 @@ _MAX_HOURS = 24 * 90  # clamp the window so ?hours=1e9 can't drive an unbounded 
 _HOUR_BUCKETS = (1.0, 6.0, 24.0, 72.0, 168.0, 720.0, float(_MAX_HOURS))
 
 
-def _clamp_hours(qs: dict, default: float = 24.0) -> float:
+def _clamp_hours(qs: dict, default: float = 24.0, *, annual=False) -> float:
     """Parse the `hours` query param defensively: non-numeric input falls back to the default
     instead of throwing into the 500 path, and the value is clamped and snapped to _HOUR_BUCKETS."""
     try:
         hours = float(qs.get("hours", [str(default)])[0])
     except (TypeError, ValueError):
         hours = default
+    if annual and hours > _MAX_HOURS:
+        return 365.0 * 24
     hours = max(0.0, min(hours, _MAX_HOURS))
     return next(b for b in _HOUR_BUCKETS if b >= hours)
 
@@ -381,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
         writer's _lock, so the dashboard never competes with intake."""
         u = urlparse(self.path)
         qs = parse_qs(u.query)
-        hours = _clamp_hours(qs)
+        hours = _clamp_hours(qs, annual=u.path == "/api/trends")
         try:
             if self.path == "/api/updates":
                 data = {"enabled": False}
@@ -429,6 +438,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data)
             if u.path == "/api/storage":
                 return self._send(200, _ro_call(storage.diagnostics))
+            if u.path == "/api/hardware":
+                at = _past_time(qs)
+                data = _cached(f"hardware:{at}", lambda: _ro_call(
+                    lambda c: hardwareapi.overview(c, at, replay=at is not None)), ttl=30)
+                return self._send(200, data)
             if u.path == "/api/wifi":
                 node = qs.get("node", [""])[0]
                 if not node:
@@ -455,7 +469,9 @@ class Handler(BaseHTTPRequestHandler):
                 node = qs.get("node",[""])[0]
                 if not node:
                     return self._send(400,{"error":"choose a node"})
-                data = _cached(f"trends:{hours}:{node}",lambda: _ro_call(lambda c:hubapi.trends(c,node,hours)))
+                at = _past_time(qs)
+                data = _cached(f"trends:{hours}:{at}:{node}", lambda: _ro_call(
+                    lambda c: hubapi.trends(c, node, hours, at)))
                 return self._send(200,data)
             if u.path == "/api/incidents":
                 node = qs.get("node", [""])[0]
@@ -474,7 +490,8 @@ class Handler(BaseHTTPRequestHandler):
                 uid = qs.get("uid", [""])[0]
                 # Not cached: uid is free-form caller input, so every distinct value would claim
                 # a cache slot, and a single incident lookup is cheap enough not to need one.
-                inc = _ro_call(lambda c: hubapi.incident_detail(c,uid))
+                at = _past_time(qs)
+                inc = _ro_call(lambda c: hubapi.incident_detail(c, uid, at, replay=at is not None))
                 if inc is None:
                     return self._send(404, {"error": "no such incident"})
                 return self._send(200, inc)
@@ -898,6 +915,7 @@ def _alert_pass(now):
 
 def _maintenance_pass(now):
     with _lock:
+        kpi.maintain(_conn, now)
         return storage.prune_hub(_conn, now=now)
 
 
@@ -929,8 +947,7 @@ def main() -> int:
         workers.append(worker)
         worker.start()
 
-    if config.HUB_RETENTION_DAYS > 0:
-        schedule(config.HUB_PRUNE_INTERVAL, _maintenance_pass)
+    schedule(config.HUB_PRUNE_INTERVAL, _maintenance_pass)
     # Rules can be enabled from the dashboard after startup, even with tracking off.
     schedule(config.ALERT_EVAL_INTERVAL, _alert_pass)
     if config.ALERT_TRACK or config.NOTIFY_URL:
@@ -949,7 +966,7 @@ def main() -> int:
         f"hub listening on {config.HUB_BIND}:{config.HUB_PORT} db={config.HUB_DB} "
         "(dashboard GET / · POST /ingest · GET /metrics /api/fleet /api/incidents "
         "/api/incident /api/density /api/logs /api/nodes /api/inventory "
-        "/api/wifi /api/hub-health /api/alerts /api/cost /api/ingest-rate)"
+        "/api/wifi /api/hardware /api/trends /api/hub-health /api/alerts /api/cost /api/ingest-rate)"
     )
     try:
         srv.serve_forever()

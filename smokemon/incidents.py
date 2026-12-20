@@ -20,7 +20,7 @@ import sqlite3
 import time
 from typing import NamedTuple
 
-from . import baseline, config, core, detect, events, schema, signals
+from . import baseline, config, core, detect, events, evidence, schema, signals
 
 SCHEMA_VERSION = 1
 _ping_path: tuple = ()
@@ -168,7 +168,7 @@ def _keep_during(n_written: int, wall: float, last_kept: float | None,
 # ---------- applying detector actions ----------
 
 def _transition(conn, *, uid, transition, act, worst=None, opened_ts=None,
-                duration_s=None, n_samples=None) -> None:
+                duration_s=None, n_samples=None, capture=False) -> None:
     rule = act.rule
     schema.insert(conn, "incidents", [{
         "ts": act.wall, "uid": uid, "transition": transition,
@@ -182,6 +182,7 @@ def _transition(conn, *, uid, transition, act, worst=None, opened_ts=None,
         "comparison_direction": rule.direction,
         "opened_ts": opened_ts, "duration_s": duration_s, "n_samples": n_samples,
         "detail": act.detail,
+        "diagnostics_json": evidence.capture(act, transition) if capture else None,
         **dict(zip(schema.PING_PATH, act.ping_path)),
     }])
 
@@ -208,7 +209,7 @@ def _worst(prev: _Stored | None, act) -> float | None:
     return choose(prev.worst_value, value)
 
 
-def _apply_open(conn, act) -> None:
+def _apply_open(conn, act, local) -> None:
     prev = _row(conn, act.key)
     if prev and not (prev.closed_wall is not None and
                      0 <= act.wall - prev.closed_wall <= config.INCIDENT_REOPEN_WINDOW_S):
@@ -217,14 +218,14 @@ def _apply_open(conn, act) -> None:
     opened_ts = prev.opened_ts if prev else act.wall
     transition = "reopen" if prev else "open"
     worst = _worst(prev, act)
+    budget = prev.last_kept is not None if prev else open_count(conn) < config.INCIDENT_MAX_OPEN
     _transition(conn, uid=uid, transition=transition, act=act,
-                worst=worst, opened_ts=opened_ts)
+                worst=worst, opened_ts=opened_ts, capture=budget and local)
     if act.rule.dynamic or act.rule.trip_z is not None:
         baseline.checkpoint(conn, act.signal, act.entity)
 
     # Degrade evidence, never detection. A NULL last_kept marks a storm-shed
     # incident for its entire life, including samples, recovery and reopens.
-    budget = prev.last_kept is not None if prev else open_count(conn) < config.INCIDENT_MAX_OPEN
     written = prev.n_written if prev else 0
     if budget:
         if not prev:
@@ -283,12 +284,13 @@ _TRANSITIONS = {
 }
 
 
-def _apply_transition(conn, act, prev: _Stored) -> None:
+def _apply_transition(conn, act, prev: _Stored, local) -> None:
     transition, state = _TRANSITIONS[act.op]
     worst = _worst(prev, act)
     duration = max(0.0, act.wall - prev.opened_ts) if state != detect.OPEN else None
     _transition(conn, uid=prev.uid, transition=transition, act=act, worst=worst,
-                opened_ts=prev.opened_ts, duration_s=duration, n_samples=prev.n_written)
+                opened_ts=prev.opened_ts, duration_s=duration, n_samples=prev.n_written,
+                capture=local and prev.last_kept is not None)
     if state == detect.COOLDOWN and prev.last_kept is not None and not conn.execute(
             "SELECT 1 FROM incident_samples WHERE uid=? AND phase='post' LIMIT 1", (prev.uid,)).fetchone():
         _samples(conn, prev.uid, act, act.post, "post")
@@ -301,7 +303,7 @@ def _apply_transition(conn, act, prev: _Stored) -> None:
                   act.detail or "", uid=prev.uid, ts=act.wall)
 
 
-def apply(conn, actions) -> int:
+def apply(conn, actions, *, local=True) -> int:
     """Commit transitions, state, events and evidence together. Return persisted count.
 
     A transient DB failure defers each transition at its own signal. The detector
@@ -320,7 +322,7 @@ def apply(conn, actions) -> int:
         ensure_table(conn)
         for act in actions:
             if act.op == "open":
-                _apply_open(conn, act)
+                _apply_open(conn, act, local)
             else:
                 prev = _row(conn, act.key)
                 if prev is None:
@@ -329,7 +331,7 @@ def apply(conn, actions) -> int:
                     if not _apply_sample(conn, act, prev):
                         continue
                 else:
-                    _apply_transition(conn, act, prev)
+                    _apply_transition(conn, act, prev, local)
             n += 1
         if n:
             conn.commit()
@@ -352,9 +354,9 @@ def apply(conn, actions) -> int:
 
 
 def evaluate(conn, signal: str, entity: str = "", value: float | None = None,
-             wall: float | None = None, *, context=()) -> int:
+             wall: float | None = None, *, context=(), local=True) -> int:
     """Convenience for probes: feed a sample and persist whatever it triggers."""
     actions = detect.evaluate(signal, entity, value, wall, context=context)
     if actions and signal.startswith("ping.") and _ping_path:
         actions = [a if a.ping_path else a._replace(ping_path=_ping_path) for a in actions]
-    return apply(conn, actions)
+    return apply(conn, actions, local=local)

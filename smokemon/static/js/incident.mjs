@@ -2,6 +2,7 @@
 // One incident: the timing arithmetic, the saved-measurement plot and the detail body.
 // incidentView() is a pure function of its arguments so it can be rendered under Node in tests.
 import { pingSettings, pingSummary } from "./fleet.mjs";
+import { snapshots } from "./diagnostics.mjs";
 import { clock, elapsed, exactTime, num, value } from "./format.mjs";
 import { html } from "./html.mjs";
 import { field, link, tag } from "./ui.mjs";
@@ -148,7 +149,8 @@ export function incidentView(i, now, h) {
   const explain = i.signal === "ping.late" ? "Late replies arrived after the late threshold but before timeout." :
     i.signal.startsWith("ping.loss") ? "Loss is the share of probes without a reply by the timeout in one burst." : "";
   return html`<div class="flex">${stateTag(i)} ${tag(i.severity)} ${i.site} ${link("node", i.node)} ${link("trend", i.node, "Trends")}
-      ${isPing || i.signal.startsWith("wifi.") ? link("wifi", i.node, "Wi-Fi") : null}</div>
+      ${isPing || i.signal.startsWith("wifi.") ? link("wifi", i.node, "Wi-Fi") : null}
+      ${link("hardware", i.node, "Hardware")}</div>
     <h3>${i.signal} ${i.entity}</h3>
     <div class="mono muted">${link("incident", i.uid)} · Checked ${exactTime(now)}</div>
     <div class="kv">
@@ -166,6 +168,7 @@ export function incidentView(i, now, h) {
     <div class="verdict"><h4>Check first</h4><p><b>${i.finding}</b> · ${i.step}</p></div>
     ${i.detail ? html`<p class="muted">Last opening · ${exactTime(recorded?.ts)} · ${i.detail}</p>` : null}
     ${routeTrace(i)}
+    ${snapshots(i.diagnostics)}
     ${i.context.length ? [html`<h2>${isPing ? "Same burst at first opening" : "Other checks at first opening"}</h2>`, ...i.context.map(s => {
       if (s.signal.startsWith("wifi.")) {
         const label = new Map([["wifi.swings", "Signal swings"], ["wifi.disconnects", "Disconnects"],

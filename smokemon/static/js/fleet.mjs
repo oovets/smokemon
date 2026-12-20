@@ -92,7 +92,7 @@ export function nodeTile(n, onEditSite = null) {
     ${pingSummary(h)}
     <div class="warn">${coverage(n)}</div>
     ${n.maintenance_until ? tag("Maintenance until " + clock(n.maintenance_until), "warn") : null}
-    <div class="actions">${link("node", n.node, "Incidents")} ${link("wifi", n.node, "Wi-Fi")} ${link("trend", n.node, "Trends")} ${link("history", n.node, "History")}
+    <div class="actions">${link("node", n.node, "Incidents")} ${link("wifi", n.node, "Wi-Fi")} ${link("hardware", n.node, "Hardware")} ${link("trend", n.node, "Trends")} ${link("history", n.node, "History")}
       ${onEditSite ? html`<button type="button" data-edit-site=${n.node} aria-haspopup="dialog"
         onClick=${() => onEditSite(n.node)}>Edit site</button>` : null}
     </div>

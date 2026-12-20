@@ -11,7 +11,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from . import config, schema
+from . import config, kpi, schema
 
 
 def _retire(conn, table, keys):
@@ -113,6 +113,8 @@ def prune_hub(conn, now=None, retention_days=None, batch_size=None) -> dict[str,
             rows = _scan(conn, table, cutoff, batch, now)
             victims = [r for r in rows if not r[5]]
             if victims:
+                if table == "heartbeats":
+                    kpi.preserve(conn, [r[0] for r in victims], now)
                 _retire(conn, table, [(r[2], r[3], r[4]) for r in victims if r[4] is not None and r[2]])
                 conn.executemany(f"DELETE FROM {table} WHERE id=?", ((r[0],) for r in victims))
                 deleted[table] = len(victims)

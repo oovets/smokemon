@@ -82,9 +82,10 @@ with the same node name.
 
 ## Configure retention
 
-The installer sets **90 days** on a fresh hub. Existing hubs keep their configured
-policy. If no hub retention setting is present, automatic removal of observations
-is disabled. To opt in, set these values in `/etc/smokemon.env` and restart
+The installer sets **90 days** for raw observations on a fresh hub. Existing
+hubs keep their configured policy. If no hub retention setting is present, the
+hub keeps raw observations indefinitely. To opt in to pruning, set these values
+in `/etc/smokemon.env` and restart
 `smokemon-hub.service` after reviewing the cutoff and backup.
 
 ```text
@@ -96,7 +97,7 @@ SMOKEMON_HUB_PRUNE_INTERVAL=60
 Each pass inspects at most the batch size per shipped table, oldest first. It
 resumes from a saved position and revisits protected rows on subsequent cycles.
 Reduce the batch if ingest latency rises during cleanup. Increase throughput if
-the eligible backlog grows. Setting days to `0` stops further sweeps. Shortening
+the eligible backlog grows. Setting days to `0` stops raw data pruning. Shortening
 the window can permanently remove history when the next pass runs.
 
 The hub preserves each node's newest heartbeat and newest value for every
@@ -122,6 +123,24 @@ destination must acknowledge a row before it can age out. With multiple hubs,
 window can miss rows already delivered elsewhere. If every hub is unreachable,
 unsent rows can exceed the age window. Monitor free space and restore delivery.
 Standalone and explicitly excluded tables have no acknowledgement requirement.
+
+### KPI history
+
+From 0.22, the hub builds per-node summaries in `kpi_buckets` from retained
+heartbeats in batches. A late report contributes once to the interval in which
+the node measured it. Maintenance combines older intervals and expires daily
+summaries after 365 days. This runs independently of `SMOKEMON_HUB_RETENTION_DAYS`.
+
+| Age of report | Stored resolution |
+| --- | --- |
+| Up to 7 days | 5 minutes |
+| Over 7 through 90 days | 1 hour |
+| Over 90 through 365 days | 1 day |
+
+Budget space for both raw data and summaries. **Trends** can show historical
+values after the original heartbeats expire. A replay cutoff inside an
+interval can leave a gap if the underlying reports have expired. Process and
+network snapshots expire with their incident transitions.
 
 ## Return space to the filesystem
 

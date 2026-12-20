@@ -5,12 +5,13 @@ Samples /proc/net/dev, canonicalises the interface name (the Tailscale interface
 it), and hands the value to incidents.evaluate(). Nothing is written per cycle: the detector
 keeps samples in memory and persists only what a rule confirms.
 
-Throughput is not sampled at all -- see _feed_error_rates for why traffic volume is context
-rather than signal."""
+Keep a short in-memory baseline for traffic and transport counters. Only an incident
+transition can persist those measurements."""
 
 import time
 
 from .. import adapters, config, incidents
+from . import diagnostics
 
 _ts = {"iface": None, "exp": 0.0}
 _prev_err: dict[str, tuple[int, float]] = {}   # iface -> (cumulative errs+drops, ts)
@@ -29,7 +30,9 @@ def _tailscale_iface() -> str | None:
 
 
 def collect(conn) -> None:
-    _feed_error_rates(conn, time.time(), _tailscale_iface())
+    tsi = _tailscale_iface()
+    diagnostics.sample_network(tsi)
+    _feed_error_rates(conn, time.time(), tsi)
 
 
 def _feed_error_rates(conn, ts: float, tsi: str | None) -> None:

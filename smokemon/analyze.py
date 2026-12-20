@@ -163,13 +163,25 @@ def _dur(seconds: float) -> str:
     return f"{h}h{m:02d}m"
 
 
-def diagnosis(inc, context):
+def diagnosis(inc, context, snapshots=()):
     """Recommend a check only from observations captured with the incident."""
     sig = inc["signal"]
     if inc["state"] == "unknown":
         return ("No recovery confirmed", "Check the last heartbeat and probe availability before assuming recovery.")
     if sig.startswith("ping."):
         gateway = next((p for p in context if p["signal"] == "ping.gateway_loss"), None)
+        first = next((s for s in snapshots if s["transition"] == "open"), {})
+        radio = first.get("network", {}).get("wifi", {})
+        # The gateway sample belongs to the first burst. Never pair it with
+        # measurements from a later reopening or a different interface.
+        if (sig.startswith("ping.loss") and gateway and (gateway.get("value") or 0) > 0
+                and not any(t["transition"] == "reopen" for t in inc.get("transitions", []))):
+            if radio.get("disconnects", 0) > 0 or radio.get("state") == "disconnected":
+                return ("Wi-Fi interruption and gateway loss at onset",
+                        "Check the local wireless link and access point before investigating the uplink.")
+            if radio.get("rssi", 0) <= -80:
+                return ("Weak Wi-Fi and gateway loss at onset",
+                        "Compare signal and retries with nearby nodes on the same access point.")
         peers = [p for p in context if p["signal"] == "ping.loss" and p["value"] is not None
                  and p["entity"] != inc.get("entity")]
         if sig == "ping.late":

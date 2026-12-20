@@ -3,6 +3,11 @@
 ```text
 == unreleased ==
 
+- compare up to a year of node trends. keep five-minute summaries for
+  seven days, hourly summaries for 90 days and daily summaries for 365 days.
+- inspect temperatures, clocks, power and cooling in the hardware tab.
+- compare network counters, wi-fi conditions and top processes at incident
+  opening, reopening and recovery. each linux node can opt out by category.
 - show store, node, symptom and duration in swedish slack alerts. include
   the recorded peak and threshold when available. preview the same layout
   with a clearly marked test in integrations.
