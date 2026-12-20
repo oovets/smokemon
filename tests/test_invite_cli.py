@@ -60,3 +60,5 @@ def test_untrusted_or_invalid_origin_disabled(tmp_path, url):
     archive = tmp_path / "ok.pyz"
     archive.touch()
     assert not enroll.enabled(url, str(archive))
+    with pytest.raises(ValueError):
+        enroll.unattended_command(url, secrets.token_urlsafe(16))

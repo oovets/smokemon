@@ -3,6 +3,7 @@
 import hashlib
 import json
 import secrets
+import shlex
 import sqlite3
 import subprocess
 import threading
@@ -206,7 +207,7 @@ def test_web_invites_require_explicit_private_origin_and_json_post(request_hub, 
     assert hub_conn.execute("SELECT COUNT(*) FROM node_invites").fetchone()[0] == 0
 
 
-def test_web_invite_matches_cli_enrolls_and_is_never_cached(request_hub, hub_conn, monkeypatch):
+def test_web_invite_embeds_one_grant_enrolls_and_is_never_cached(request_hub, hub_conn, monkeypatch):
     origin = "http://alias:8765"
     headers = {"Host": "alias:8765", "Origin": origin, "X-Smokemon-Action": "invite"}
     monkeypatch.setattr(config, "WEB_INVITE_ORIGINS", {origin})
@@ -221,15 +222,17 @@ def test_web_invite_matches_cli_enrolls_and_is_never_cached(request_hub, hub_con
     assert status == 200 and data["ok"]
     assert params.items() <= data.items()
     assert before + 300 <= data["expires"] <= time.time() + 300
-    assert data["command"] == enroll.install_command(config.PUBLIC_URL)
-    assert config.HUB_SECRET not in data["command"] and data["code"] not in data["command"]
+    code = shlex.split(data["command"])[2]
+    assert data["command"] == enroll.unattended_command(config.PUBLIC_URL, code)
+    assert "code" not in data and raw.count(code.encode()) == 1
+    assert config.HUB_SECRET not in data["command"] and "--interface" not in data["command"]
     assert "alias" not in data["command"] and older.encode() not in raw
     for path in ("/", "/api/overview", "/install", "/api/fleet"):
-        assert data["code"].encode() not in request_hub(path, headers=headers)[1]
-    claim = {"node": "laptop", "code": data["code"], "key": _key()}
+        assert code.encode() not in request_hub(path, headers=headers)[1]
+    claim = {"node": "laptop", "code": code, "key": _key()}
     status, reply = request_hub("/api/enroll", claim)
     assert status == 200 and json.loads(reply)["site"] == params["site"]
-    next_node = {"node": "tablet", "code": data["code"], "key": _key()}
+    next_node = {"node": "tablet", "code": code, "key": _key()}
     assert request_hub("/api/enroll", next_node)[0] == 401
     assert request_hub("/api/enroll", next_node | {"code": older})[0] == 200
     default = json.loads(request_hub("/api/invites", {}, headers)[1])

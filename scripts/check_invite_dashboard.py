@@ -3,6 +3,7 @@
 uv run --no-project --python 3.12 --with playwright python scripts/check_invite_dashboard.py
 """
 
+import shlex
 import sys
 import tempfile
 import threading
@@ -31,15 +32,23 @@ def check(page, base):
     form.locator("[name=uses]").fill("3")
     form.locator("[name=site]").fill("Field <lab>")
     page.evaluate("refresh()")
-    page.locator("#invite-generate").click()
-    page.wait_for_selector("#invite-code")
+    with page.expect_response(base + "/api/invites") as created:
+        page.locator("#invite-generate").click()
+    page.wait_for_selector("#invite-command")
     page.evaluate("refresh()")
     summary = page.locator("#invite-summary").inner_text()
     assert "Field <lab>" in summary and "3 nodes" in summary and "Expires" in summary
-    code = page.locator("#invite-code").input_value()
-    command = page.locator("#invite-command").input_value()
-    assert code and code not in command and command == enroll.install_command(config.PUBLIC_URL)
-    assert code not in page.url
+    result = page.locator("#invite-result")
+    assert result.locator("[data-copy]").count() == 1
+    assert result.locator("textarea[readonly], input[readonly]").count() == 1
+    assert "shell history" in result.inner_text()
+    field = page.locator("#invite-command")
+    command = field.input_value()
+    payload = created.value.json()
+    assert "code" not in payload and command == payload["command"]
+    code = shlex.split(command)[2]
+    assert command == enroll.unattended_command(config.PUBLIC_URL, code)
+    assert code and code not in page.url and "\n" not in command
     # Exercise HTTP fallback without writing to the operator's clipboard.
     assert not page.evaluate("isSecureContext")
     page.evaluate("""document.addEventListener("copy", e => {
@@ -47,16 +56,16 @@ def check(page, base):
         const field = document.activeElement;
         window.copied = field.value.slice(field.selectionStart, field.selectionEnd);
     })""")
-    for button, expected in (("Copy command", command), ("Copy code", code)):
-        page.get_by_role("button", name=button).click()
-        assert page.evaluate("window.copied") == expected
-        assert "copied" in page.locator("#invite-copy-status").inner_text()
+    copy = page.get_by_role("button", name="Copy command")
+    copy.click()
+    assert page.evaluate("window.copied") == command
+    assert "copied" in page.locator("#invite-copy-status").inner_text()
     page.evaluate("document.execCommand = () => false")
-    page.get_by_role("button", name="Copy code").click()
+    copy.click()
     assert "selected" in page.locator("#invite-copy-status").inner_text()
-    assert page.evaluate("document.activeElement.selectionEnd") == len(code)
+    assert page.evaluate("document.activeElement.selectionEnd") == len(command)
     page.keyboard.press("Escape")
-    page.wait_for_function("!document.querySelector('#invite-code').value")
+    page.wait_for_function("!document.querySelector('#invite-command').value")
     page.set_viewport_size({"width": 375, "height": 720})
     page.get_by_role("button", name="Sites & nodes").click()
     page.locator("#v-fleet [data-invite]").click()
@@ -66,11 +75,17 @@ def check(page, base):
     form.locator("[name=site]").fill("West")
     page.locator("#invite-generate").click()
     page.wait_for_selector("#invite-result")
-    assert page.locator("#invite-code").input_value() != code
-    for target in ("html", "#invite", "#invite-command", "#invite-code"):
+    assert code not in field.input_value()
+    for target in ("html", "#invite", "#invite-command"):
         assert page.locator(target).evaluate("e => e.scrollWidth <= e.clientWidth"), target
+    assert field.evaluate("e => e.scrollHeight <= e.clientHeight")
+    page.evaluate("""Object.defineProperty(navigator, 'clipboard', {
+        value: {writeText: async text => {window.copied = text;}}
+    })""")
+    copy.click()
+    assert page.evaluate("window.copied") == field.input_value()
     page.locator("#invite-done").click()
-    page.wait_for_function("!document.querySelector('#invite-code').value")
+    page.wait_for_function("!document.querySelector('#invite-command').value")
     assert not errors, errors
 
 

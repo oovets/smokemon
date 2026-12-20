@@ -287,8 +287,8 @@ pre{background:var(--paper-hi);border:1px solid var(--rule-2);padding:10px;overf
 #invite-summary{overflow-wrap:anywhere;font:600 13px var(--mono)}
 #invite-result .title-row{margin-top:16px;border:0;padding:0}
 #invite-result .title-row button{font-size:13px;padding:5px 10px}
-#invite-result input,#invite-result textarea{font:13px/1.6 var(--mono);background:var(--paper-hi);resize:none}
-#invite-result #invite-code{font-size:16px;letter-spacing:.03em}
+#invite-command{font:13px/1.6 var(--mono);background:var(--paper-hi);resize:none;
+  white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:12px}
 #invite-copy-status{flex:1;font-size:13px}
 
 /* ---------- header extras: hub trust, mode stamp, search ---------- */
@@ -376,7 +376,6 @@ kbd{font:600 11px var(--mono);padding:1px 6px;border:1.5px solid currentColor;bo
   .site-plan .detector{border-right:0;border-bottom:1px solid var(--rule)}
 }
 @media(max-width:560px){
-  #invite{padding:16px}#invite-command{height:7.7em}#invite-form input{font-size:16px}
-  #invite-result #invite-code{font-size:14px}#v-overview .title-row .muted{display:none}
+  #invite{padding:16px}#invite-form input{font-size:16px}#v-overview .title-row .muted{display:none}
 }
 @media(prefers-reduced-motion:reduce){.led.alarm{animation:none}}

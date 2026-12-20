@@ -36,15 +36,21 @@ def allowed_address(host: str) -> bool:
         return False
 
 
-def enabled(url: str, archive: str) -> bool:
-    # Never use the request's Host, forwarded host or query to build a root script.
+def _installer_host(url: str) -> str:
+    # Only a configured literal address may be embedded in the shell command.
     if not re.fullmatch(r"http://[0-9.]+(?::[0-9]{1,5})?", url):
-        return False
+        raise ValueError("Invalid installer URL")
+    parts = urlsplit(url)
+    if not parts.hostname or not allowed_address(parts.hostname) or parts.port == 0:
+        raise ValueError("Invalid installer address")
+    return parts.hostname
+
+
+def enabled(url: str, archive: str) -> bool:
     try:
-        parts = urlsplit(url)
+        _installer_host(url)
         path = Path(archive)
-        return bool(allowed_address(parts.hostname) and parts.port != 0 and
-                    path.is_absolute() and path.suffix == ".pyz" and path.is_file())
+        return path.is_absolute() and path.suffix == ".pyz" and path.is_file()
     except ValueError:
         return False
 
@@ -67,10 +73,28 @@ def download(script: bool) -> bytes:
             .replace("__NODE_UNIT__", unit)).encode()
 
 
+def _curl_target(url: str) -> str:
+    bind = "" if ipaddress.IPv4Address(_installer_host(url)).is_loopback else "--interface tailscale0 "
+    return f"{bind}{url}/install"
+
+
 def install_command(url: str) -> str:
-    """The URL comes from validated server settings, never request headers."""
-    bind = "" if ipaddress.IPv4Address(urlsplit(url).hostname).is_loopback else " --interface tailscale0"
-    return f"curl -qfsS --noproxy '*'{bind} {url}/install | sudo bash"
+    return f"curl -qfsS --noproxy '*' {_curl_target(url)} | sudo bash"
+
+
+def unattended_command(url: str, code: str) -> str:
+    """Keep the grant out of URLs, sudo arguments and the installer's environment."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{22}", code):
+        raise ValueError("Invalid installation code")
+    # sudo closes extra descriptors. Pass the grant on stdin and duplicate it
+    # only after privilege elevation, before replacing stdin with the script.
+    # Buffer the download so a failed curl cannot run a partial installer.
+    return (
+        f"printf '%s\\n' '{code}' | "
+        '(set --; [ "$(id -u)" = 0 ] || set -- sudo -n; "$@" bash -c '
+        f"""'s=$(curl -qfsS --noproxy "*" {_curl_target(url)} </dev/null) """
+        """&& test -n "$s" && bash -s -- --code-file /dev/fd/3 3<&0 <<<"$s"')"""
+    )
 
 
 def issue_grant(conn, uses: int = 10, minutes: int = 60, site: str = "") -> tuple[str, float]:

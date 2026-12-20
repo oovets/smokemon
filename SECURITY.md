@@ -70,7 +70,10 @@ flagging even where the trade-off is documented.
   checks that the downloaded bytes match the script's release. anyone holding a
   valid group code can enroll new names up to its limit. each new key can submit
   only for its registered node. the hub stores digests of these keys and codes.
-  do not include installation codes or private node settings in reports.
+  the dashboard command includes the group code and may be saved in shell
+  history, clipboard managers or automation logs. keep the full command private.
+  use the interactive smoke-invite workflow to keep the code out of the
+  command line. omit codes, commands and private node settings from reports.
 
 - setting SMOKEMON_WEB_INVITE_ORIGINS enables code generation for all clients
   that can reach the private dashboard. the origin and custom header checks
