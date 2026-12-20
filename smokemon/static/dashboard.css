@@ -360,12 +360,53 @@ kbd{font:600 11px var(--mono);padding:1px 6px;border:1.5px solid currentColor;bo
 .facts .changed{background:var(--warn-wash)}
 .facts .changed dt{color:var(--warn-ink);font-weight:600}
 
+/* ---------- route trace ---------- */
+.route{border:2px solid var(--ink);background:var(--paper-hi);padding:14px 16px;margin:16px 0}
+.route ol{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-wrap:wrap;align-items:flex-start}
+.route .stop{display:flex;flex-direction:column;align-items:center;gap:4px;width:118px;text-align:center;font-size:12px}
+.route .stop b{font:600 12px var(--mono)}.route .stop small{color:var(--graphite);font:11px var(--mono);overflow-wrap:anywhere}
+.route .ring{width:40px;height:40px;border-radius:50%;border:2px solid var(--ink);display:flex;align-items:center;justify-content:center}
+.route .ring i{width:12px;height:12px;border-radius:50%;background:var(--rule-2)}
+.route .stop.ok .ring i{background:var(--ok)}
+.route .stop.bad .ring{background:var(--alarm);border-color:var(--alarm)}.route .stop.bad .ring i{background:#fff}
+.route .stop.unknown .ring{border-style:dashed;border-color:var(--graphite)}
+.route .link{flex:1 1 50px;min-width:50px;padding-top:12px;display:flex;flex-direction:column;align-items:center}
+.route .link::before{content:"";display:block;width:100%;border-top:3px solid var(--ink)}
+.route .link.bad::before{border-top-style:dashed;border-color:var(--alarm-line)}
+.route .link.unknown::before{border-top-style:dotted;border-color:var(--graphite)}
+.route .link span{font:11px var(--mono);margin-top:4px;color:var(--graphite)}.route .link.bad span{color:var(--alarm-ink);font-weight:600}
+.route p{margin:10px 0 0;font-size:13px}
+
+/* ---------- replay (time travel on the overview) ---------- */
+.replay{margin:0 0 16px}
+.replay-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 16px;margin-bottom:10px;
+  background:var(--warn);color:#1a1915}
+.replay-banner b{font:600 12px var(--mono);letter-spacing:.1em;text-transform:uppercase}
+.replay-banner span{flex:1 1 220px}
+.replay-banner button{background:#1a1915;color:#f1ede4;border-color:#1a1915}
+.replay-row{display:flex;align-items:center;gap:8px}
+.replay-row button{min-height:36px;padding:0 10px;font:500 12px var(--mono)}
+.replay-row button.on{background:var(--ink);color:var(--paper)}
+.replay-label{font:600 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;min-width:56px}
+.replay.past .replay-label{color:var(--warn-ink)}
+.replay-track{position:relative;flex:1;min-width:0;height:36px;display:flex;align-items:center}
+.replay-track input{width:100%;margin:0;min-height:0;padding:0;border:0;background:none;accent-color:var(--ink);position:relative}
+.replay-track .mark{position:absolute;top:2px;width:3px;height:10px;transform:translateX(-1px);background:var(--graphite)}
+.replay-track .mark.r2{background:var(--warn)}.replay-track .mark.r3{background:var(--alarm-line)}.replay-track .mark.r4{background:var(--alarm)}
+.replay-axis{display:flex;justify-content:space-between;font:10px var(--mono);margin:2px 64px 0 112px}
+.trust-chip.replaying{border-color:var(--warn-ink);background:var(--warn);color:#1a1915}
+
+/* ---------- maintenance windows ---------- */
+.windows li{align-items:center}.windows button{min-height:32px;padding:0 10px;margin-left:auto;font:500 12px var(--mono)}
+label.inline{display:inline-flex;align-items:center;gap:8px;font:500 12px var(--mono)}
+
 /* ---------- small screens ---------- */
 @media(max-width:620px){
   header{position:static;gap:8px}header h1{margin-right:auto;font-size:22px}.spacer{display:none}
   .pill{padding:5px 7px;font-size:10px}#sum-age{width:100%}
   .palette-button{display:none}.pill.stamp{display:none}.theme-button{min-height:32px;padding:0 8px}
   .sequence .lane{grid-template-columns:1fr auto}.sequence .track{grid-column:1/-1;grid-row:2}
+  .replay-row{flex-wrap:wrap}.replay-track{flex-basis:100%;order:-1}.replay-axis{margin:2px 0 0}
   nav button{padding:10px 8px;font-size:11px}
   main{padding-block:16px 40px}
   .readout{padding:18px}.readout .stats{flex-basis:100%;grid-template-columns:1fr 1fr}

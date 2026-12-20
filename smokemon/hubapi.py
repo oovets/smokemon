@@ -471,6 +471,7 @@ def alerts_view(conn, now: float | None = None) -> dict:
         "notify_resolved": config.ALERT_NOTIFY_RESOLVED,
         "eval_interval_s": config.ALERT_EVAL_INTERVAL,
         "mute": list(config.ALERT_MUTE),
+        "windows": triage.windows(conn, now),
         "alerts": rows,
         "now": now,
     }

@@ -128,6 +128,8 @@ def _resolve_targets(raw: list[str]) -> list[str]:
     drop it if detection fails. Other entries (explicit IPs/hosts) pass through unchanged."""
     out = []
     for t in raw:
+        if t.lower() in ("hop", "isp"):
+            continue  # the hop past the gateway is discovered per cycle by ping_path, not here
         if t.lower() in ("gw", "gateway", "auto"):
             gw = default_gateway()
             if gw and gw not in out:

@@ -19,6 +19,7 @@ import { InviteDialog, invite } from "./invite.mjs";
 import { LogsSection } from "./logs.mjs";
 import { OverviewSection } from "./overview.mjs";
 import { Palette, ShortcutSheet } from "./palette.mjs";
+import { REPLAY_STEP_S, ReplayBar, replayMarks, replayRoute } from "./replay.mjs";
 import { ShareButtons, copyText, incidentSummary, permalink } from "./share.mjs";
 import { TrendsSection } from "./trends.mjs";
 import { hubTrust } from "./trust.mjs";
@@ -51,6 +52,7 @@ const S = {
   health: /** @type {any} */ (null), alerts: /** @type {any} */ (null), nodeInfo: /** @type {any} */ (null),
   incident: /** @type {any} */ (null),
   palette: false, help: false, theme: storedTheme(),
+  at: /** @type {number|null} */ (null), marks: /** @type {any[]} */ ([]), marksAt: 0,
 };
 applyTheme(S.theme);
 
@@ -75,10 +77,21 @@ async function loadTable(history, id) {
 
 async function loadNodeInfo(id) {
   const node = S.node;
-  const [inventory, logs] = await Promise.all([get("/api/inventory"),
-    get("/api/logs?" + new URLSearchParams({node, hours: "168", severity: "all"}))]);
+  const [inventory, logs, alerts] = await Promise.all([get("/api/inventory"),
+    get("/api/logs?" + new URLSearchParams({node, hours: "168", severity: "all"})), get("/api/alerts")]);
   if (id !== S.version || node !== S.node) return;
-  S.nodeInfo = {node, facts: inventory.nodes?.[node] || {}, events: logs.events};
+  S.nodeInfo = {node, facts: inventory.nodes?.[node] || {}, events: logs.events,
+    windows: alerts.windows.filter(w => w.node === node)};
+}
+
+async function loadMarks(id) {
+  // Incident openings for the replay track; once a minute is plenty.
+  const now = Date.now() / 1000;
+  if (now - S.marksAt < 60) return;
+  const data = await get("/api/incidents?scope=all&hours=24&limit=200");
+  if (id !== S.version) return;
+  S.marks = replayMarks(data.incidents, now);
+  S.marksAt = now;
 }
 
 async function loadTrends(id) {
@@ -101,7 +114,7 @@ async function refresh() {
   const id = ++S.version;
   S.refreshing = true;
   try {
-    const summary = await get("/api/overview");
+    const summary = await get("/api/overview" + (S.at ? "?at=" + S.at : ""));
     if (id !== S.version) return;
     S.fleet = summary.fleet;
     S.overview = summary;
@@ -117,6 +130,7 @@ async function refresh() {
       S.incidentWarning = "";
       return;
     }
+    if (S.view === "overview") await loadMarks(id);
     if (S.view === "incidents" || S.view === "history") await loadTable(S.view === "history", id);
     if (S.view === "incidents" && S.node) await loadNodeInfo(id);
     if (S.view === "trends") await loadTrends(id);
@@ -143,6 +157,8 @@ function route() {
   let name = "";
   try { name = decodeURIComponent(encoded || ""); } catch { /* invalid bookmark */ }
   S.modalUID = mode === "incident" ? name : "";
+  const at = mode === "overview" && /^\d+$/.test(name) ? Number(name) : null;
+  if (!S.modalUID && at !== S.at) { S.at = at; S.overview = null; }
   S.incident = null;
   S.incidentWarning = "";
   if (!S.modalUID) {
@@ -179,6 +195,9 @@ function paletteItems() {
     ...S.fleet.map(n => ({group: "Trends", label: n.node + " trends", run: go("trend=" + enc(n.node))})),
     {group: "Actions", label: "Copy link to this view", run: () => copyText(location.href)},
     {group: "Actions", label: "Refresh now", run: () => refresh()},
+    ...[1, 3, 6, 12].map(h => ({group: "Replay", label: `Overview ${h} h ago`, hint: "[ and ] step 15 minutes",
+      run: go(replayRoute(Date.now() / 1000 - h * 3600))})),
+    {group: "Replay", label: "Back to live", hint: "l", run: go("overview")},
     ...THEMES.map(t => ({group: "Actions", label: "Theme: " + t, hint: t === S.theme ? "current" : "",
       run: () => { S.theme = THEMES[(THEMES.indexOf(t) + THEMES.length - 1) % THEMES.length]; nextTheme(); }})),
     {group: "Actions", label: "Keyboard shortcuts", hint: "?", run: () => { S.help = true; paint(); }},
@@ -198,6 +217,12 @@ function onKey(e) {
   if (typing || e.ctrlKey || e.metaKey || e.altKey || S.palette || S.help || document.querySelector("dialog[open]")) return;
   if (e.key === "/") { e.preventDefault(); S.palette = true; return paint(); }
   if (e.key === "?") { S.help = true; return paint(); }
+  if (S.view === "overview" && !S.modalUID && ["[", "]", "l"].includes(e.key)) {
+    const now = Date.now() / 1000;
+    const from = S.at ?? now;
+    location.hash = replayRoute(e.key === "l" ? null : e.key === "[" ? from - REPLAY_STEP_S : S.at == null ? null : from + REPLAY_STEP_S, now);
+    return;
+  }
   if (e.key === "g") { pendingG = Date.now(); return; }
   if (pendingG && Date.now() - pendingG < 1200 && GOTO[e.key]) { pendingG = 0; location.hash = GOTO[e.key]; }
   pendingG = 0;
@@ -217,15 +242,15 @@ function Header({ o, fleet }) {
   <span class=${"pill" + (o && live !== fleet.length ? " bad" : "")} id="sum-nodes">${o ? `${live}/${fleet.length} live` : "—"}</span>
   <span class="pill" id="sum-open">${o ? `${known} open` : "—"}</span>
   <span class="spacer"></span>
-  <a href="#health" id="sum-trust" class=${"trust-chip " + trust.level} title=${trust.reasons.join("\n") || "Every node reported recently."}>
-    <span class=${"led " + (trust.level === "complete" ? "ok" : trust.level === "partial" ? "warn" : trust.level === "blind" ? "alarm" : "unknown")}></span>Hub · ${trust.label}</a>
+  ${S.at ? html`<a href="#overview" class="trust-chip replaying" title="Back to live">Replay · ${clock(S.at)}</a>` : html`<a href="#health" id="sum-trust" class=${"trust-chip " + trust.level} title=${trust.reasons.join("\n") || "Every node reported recently."}>
+    <span class=${"led " + (trust.level === "complete" ? "ok" : trust.level === "partial" ? "warn" : trust.level === "blind" ? "alarm" : "unknown")}></span>Hub · ${trust.label}</a>`}
   ${mode ? html`<span class="pill stamp" id="sum-mode">${mode}</span>` : null}
   <button type="button" class="theme-button" onClick=${nextTheme}
     aria-label=${"Colour theme: " + S.theme + ". Switch to " + THEMES[(THEMES.indexOf(S.theme) + 1) % THEMES.length] + "."}>
     <span aria-hidden="true">${S.theme === "dark" ? "☾" : S.theme === "light" ? "☀" : "◐"}</span> ${S.theme}</button>
   <button type="button" class="palette-button" aria-label="Open command palette (Ctrl K)" onClick=${() => { S.palette = true; paint(); }}>
     <span aria-hidden="true">⌕</span> Search <kbd>/</kbd></button>
-  <span class="pill" id="sum-age">${o ? "Updated " + clock(o.until) : "—"}</span>
+  <span class="pill" id="sum-age">${o ? (S.at ? "As of " : "Updated ") + clock(o.until) : "—"}</span>
 </header>`;
 }
 
@@ -274,7 +299,8 @@ function App() {
 <main inert=${modal}>
   <div id="failure" role="alert">${S.failure}${S.failure && S.modalUID && !S.incident ?
     [" · ", html`<a href="#overview">Return to overview</a>`] : null}</div>
-  <${OverviewSection} on=${view === "overview"} overview=${o} fleet=${fleet} onInvite=${() => invite.open()} />
+  <${OverviewSection} on=${view === "overview"} overview=${o} fleet=${fleet} onInvite=${() => invite.open()}
+    replay=${html`<${ReplayBar} at=${S.at} now=${Date.now() / 1000} marks=${S.marks} onGo=${t => { location.hash = replayRoute(t); }} />`} />
   <${IncidentsSection} history=${false} on=${view === "incidents"} table=${S.table} node=${S.node} fleet=${fleet}
     overview=${o} offset=${S.offset} filter=${S.filter} hours=${S.histHours} onDone=${refresh}
     nodeInfo=${S.nodeInfo?.node === S.node ? S.nodeInfo : null}

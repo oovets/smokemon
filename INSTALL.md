@@ -194,6 +194,12 @@ ping and network probes
   SMOKEMON_TARGETS         comma-sep ping targets (default 1.1.1.1,gw). the token gw
                            (or gateway/auto) follows the route on each probe cycle.
                            A missing requested gateway marks coverage incomplete.
+                           the token hop (or isp) also measures the first router past
+                           the gateway, usually the ISP's edge, found with one TTL-2
+                           ping every 30 minutes (needs the system ping). It is
+                           context only: it never opens incidents, a silent router is
+                           not a coverage gap, and it lets the dashboard and diagnosis
+                           tell "past your ISP" from "at your ISP's edge". IPv4 only.
   SMOKEMON_GATEWAY         explicit first hop for gw and incident evidence (optional)
   SMOKEMON_INTERVAL        seconds/cycle          (default 10)
   SMOKEMON_COUNT           pings/cycle/target     (default 20)
@@ -414,9 +420,18 @@ Operator actions are disabled by default. To enable them, configure
 Serve the dashboard over a trusted encrypted connection. `POST /api/actions` requires
 `Authorization: Bearer TOKEN`. An incident UID supports `ack`, `unack`, `comment`
 and `cause` actions. A `maintenance` action takes a node name and up to 10,080
-minutes. Use zero minutes to end maintenance. Operator notes are visible to
-dashboard readers. Acknowledgement and maintenance suppress paging while the
-original measurements and incident history remain available.
+minutes, and optionally `starts_at` (unix seconds, up to 30 days ahead) to schedule
+the window instead of starting it now. A window that starts now replaces the
+node's running window; zero minutes ends it. `maintenance_cancel` with a `window`
+id removes a running or scheduled window. Running and scheduled windows are listed
+by `GET /api/alerts`. Operator notes are visible to dashboard readers.
+Acknowledgement and maintenance suppress paging while the original measurements
+and incident history remain available; an incident still open when a window ends
+pages then.
+
+`GET /api/overview?at=UNIX_SECONDS` returns the overview as the hub saw it at that
+moment, rebuilt from the transition log and heartbeats (up to the longest history
+window). The dashboard uses it for its replay strip.
 
 If the secret is still the default `changeme`, the hub logs a warning at startup and refuses ingest.
 

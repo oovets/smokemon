@@ -3,14 +3,22 @@
 import ipaddress
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
+import time
 from typing import NamedTuple
 
 from . import config
 
 _AUTO = ("gw", "gateway", "auto")
+# The first router past the gateway, usually the ISP's edge. Opt-in: add "hop" to SMOKEMON_TARGETS.
+_HOP = ("hop", "isp")
+HOP_TTL_S = 1800.0      # keep a discovered hop this long before asking again
+HOP_RETRY_S = 300.0     # after a failed discovery, wait this long before retrying
+_TTL_EXCEEDED = re.compile(r"[Ff]rom ([0-9A-Fa-f:.]+)\S*.*[Tt]ime to live exceeded")
+_hop_cache: dict = {}
 
 
 class Path(NamedTuple):
@@ -18,6 +26,41 @@ class Path(NamedTuple):
     gateway: str | None
     targets: tuple[str, ...]
     missing_gateway: bool = False
+    hop: str | None = None
+
+
+def discover_hop(dst: str, iface: str | None, gateway: str | None) -> str | None:
+    """Address of the second hop towards `dst`: one echo with TTL 2, read from the router's
+    "time to live exceeded" reply. None when it stays silent (many do), equals the gateway or
+    is not an address. One packet, one second at most."""
+    cmd = ["ping", "-n", "-c", "1", "-W", "1", "-t", "2"]
+    if iface:
+        cmd += ["-I", iface]
+    try:
+        p = subprocess.run([*cmd, dst], capture_output=True, text=True, timeout=3.0)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = _TTL_EXCEEDED.search(p.stdout + p.stderr)
+    if not m:
+        return None
+    try:
+        addr = str(ipaddress.ip_address(m.group(1).rstrip(":")))
+    except ValueError:
+        return None
+    return None if addr in (gateway, dst) else addr
+
+
+def _hop(dst: str, iface: str | None, gateway: str | None) -> str | None:
+    """discover_hop(), remembered per route so a measurement cycle does not wait on it."""
+    key = (dst, iface, gateway)
+    hit = _hop_cache.get(key)
+    now = time.monotonic()
+    if hit and hit[1] > now:
+        return hit[0]
+    addr = discover_hop(dst, iface, gateway)
+    _hop_cache.clear()
+    _hop_cache[key] = (addr, now + (HOP_TTL_S if addr else HOP_RETRY_S))
+    return addr
 
 
 def _route_get(dst: str) -> tuple[str, str | None] | None:
@@ -104,9 +147,17 @@ def resolve(env: dict[str, str] | None = None) -> Path:
     if path is None:
         path = _proc_default() if ":" not in dst else (None, None)
     iface, gateway = path
+    want_hop = any(t.lower() in _HOP for t in specs)
     if resolved:
         startup = config.default_gateway()
-        return Path(iface, override or (startup if startup in specs else gateway), tuple(specs))
+        gateway = override or (startup if startup in specs else gateway)
+        hop = _hop(dst, iface, gateway) if want_hop and gateway else None
+        targets = [hop if t.lower() in _HOP else t for t in specs]
+        return Path(iface, gateway, tuple(dict.fromkeys(t for t in targets if t)), hop=hop)
     gateway = override or gateway
-    targets = [gateway if t.lower() in _AUTO else t for t in specs]
-    return Path(iface, gateway, tuple(dict.fromkeys(t for t in targets if t)), None in targets)
+    # The hop is only worth measuring next to a gateway: on its own it says nothing new.
+    hop = _hop(dst, iface, gateway) if want_hop and gateway else None
+    targets = [gateway if t.lower() in _AUTO else hop if t.lower() in _HOP else t for t in specs]
+    # A silent hop is not a missing gateway: drop it rather than reporting incomplete coverage.
+    missing = any(t.lower() in _AUTO for t in specs) and gateway is None
+    return Path(iface, gateway, tuple(dict.fromkeys(t for t in targets if t)), missing, hop if hop in targets else None)

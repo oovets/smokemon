@@ -133,3 +133,34 @@ def test_both_dark_theme_blocks_define_the_same_tokens():
     media = re.search(r":root:not\(\[data-theme=light\]\)\{(.*?)\}\}", css, re.S).group(1)
     explicit = re.search(r":root\[data-theme=dark\]\{(.*?)\}", css, re.S).group(1)
     assert " ".join(media.split()) == " ".join(explicit.split())
+
+
+def test_replay_route_and_marks():
+    out = run_module("""
+    import { replayMarks, replayRoute } from "@/js/replay.mjs";
+    const now = 100000;
+    console.log(JSON.stringify([replayRoute(null, now), replayRoute(now - 30, now), replayRoute(now - 3600.4, now),
+      replayMarks([{opened_ts: now - 43200, severity_rank: 3, node: "pi", signal: "ping.loss"},
+                   {opened_ts: now - 90000, severity_rank: 2, node: "pi", signal: "old"}], now)]));
+    """, None)
+    live, near, past, marks = out
+    assert live == "overview" and near == "overview" and past == "overview=96400"
+    assert [(m["left"], m["rank"]) for m in marks] == [(50, 3)]
+
+
+def test_route_trace_shows_measured_hops_only():
+    base = {"signal": "ping.loss", "entity": "1.1.1.1", "node": "pi", "worst_value": 50,
+            "transitions": [{"transition": "open", "ts": 1, "value": 40}],
+            "context": [{"signal": "ping.gateway_loss", "entity": "192.168.1.1", "value": 0}]}
+    code = """
+    import { routeTrace } from "@/js/incident.mjs";
+    import { toHTML } from "@render";
+    console.log(JSON.stringify(input.map(i => toHTML(routeTrace(i)))));
+    """
+    hop = {**base, "context": [*base["context"], {"signal": "ping.hop_loss", "entity": "100.64.0.1", "value": 0}]}
+    rtt = {**base, "signal": "ping.rtt_med"}
+    no_gateway = {**base, "context": []}
+    without, with_hop, other, none = run_module(code, [base, hop, rtt, no_gateway])
+    assert "not measured" in without and "hop" in without and 'class="stop bad"' in without
+    assert "100.64.0.1" in with_hop and "not measured" not in with_hop and "40% loss" in with_hop
+    assert other == "" and none == ""

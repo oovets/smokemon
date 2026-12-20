@@ -57,7 +57,9 @@ _BODY = {
                   "signal_drops INTEGER, ver TEXT, site TEXT, signal_drops_interval INTEGER, "
                   "probe_faults TEXT, ping_loss_pct REAL, ping_rtt_ms REAL, router_json TEXT, "
                   "ping_late_pct REAL, ping_gateway_loss_pct REAL, ping_gateway_late_pct REAL, "
-                  + _PING_DDL,
+                  + _PING_DDL
+                  # The hop past the gateway (opt-in "hop" target): address, mean loss, median RTT.
+                  + ", ping_hop TEXT, ping_hop_loss_pct REAL, ping_hop_rtt_ms REAL",
     # event-driven, capped, redacted log tails (opt-in). reason = what triggered the capture;
     # dropped = bytes skipped by the drop-oldest cap; excerpt = redacted text (wire-gzipped by
     # the shipper). Written only on incident, never as a stream.

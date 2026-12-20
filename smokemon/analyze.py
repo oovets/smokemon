@@ -186,6 +186,16 @@ def diagnosis(inc, context):
             if gateway["value"] == 100:
                 return ("Gateway unreachable", "Compare neighbours on this LAN, then check link and power.")
             return ("Gateway performance degraded", "Check latency, packet loss and the local link.")
+        # The hop past the gateway (opt-in "hop" target) splits "beyond the gateway" in two.
+        hop = next((p for p in context if p["signal"] == "ping.hop_loss" and p["value"] is not None), None)
+        if gateway and gateway["value"] == 0 and hop and sig.startswith("ping.loss"):
+            if hop["value"] == 0:
+                return ("Gateway and ISP edge responded",
+                        "The loss starts past your ISP's first router. Test another target and compare "
+                        "from another site before contacting the ISP.")
+            return ("Loss also at the ISP edge",
+                    "The first router past your gateway dropped probes too. Routers can deprioritise "
+                    "pings to themselves, so confirm with a second target, then check the modem and line.")
         if gateway and gateway["value"] == 0:
             if any(p["value"] == 0 for p in peers):
                 return (

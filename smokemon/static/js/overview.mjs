@@ -97,7 +97,7 @@ function Problem({ p, now }) {
   </article>`;
 }
 
-export function OverviewSection({ on, overview, fleet, onInvite }) {
+export function OverviewSection({ on, overview, fleet, onInvite, replay }) {
   const o = overview;
   const uncertain = uncertainNodes(fleet);
   const problems = o ? o.problems : [];
@@ -110,6 +110,7 @@ export function OverviewSection({ on, overview, fleet, onInvite }) {
         <button class="primary" data-invite aria-haspopup="dialog" hidden=${!o?.can_invite} onClick=${onInvite}><span aria-hidden="true">+</span> Add nodes</button>
       </div>
     </div>
+    ${replay}
     <${Readout} o=${o} fleet=${fleet} uncertain=${uncertain} />
     <div id="coverage">${o ? bySite(uncertain).map(([site, nodes]) => html`<div class="notice">
       <strong>${site || "Unassigned"} · ${nodes.length} with limited visibility</strong>

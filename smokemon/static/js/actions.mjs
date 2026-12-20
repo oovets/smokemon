@@ -2,18 +2,32 @@
 // Operator actions: acknowledge, comment, record a cause, or set node maintenance.
 // The form is uncontrolled (defaultValue), so a background refresh never overwrites what the
 // operator is typing; the token field is cleared as soon as it has been read.
+import { clock } from "./format.mjs";
 import { html, useRef, useState } from "./html.mjs";
 
 /** True while a POST is in flight; the refresh loop holds off until it settles. */
 export const actionState = { submitting: false };
 
+/** POST one operator action with the token typed into `form`, clearing the token field. */
+async function post(form, payload) {
+  const token = form.elements.token.value;
+  form.elements.token.value = "";
+  const r = await fetch("/api/actions", {method: "POST",
+    headers: {"Content-Type": "application/json", "Authorization": "Bearer " + token},
+    body: JSON.stringify(payload)});
+  const result = await r.json();
+  if (!r.ok) throw new Error(result.error);
+  return result;
+}
+
 /**
  * @param {{target: "node"|"uid", acknowledged?: boolean, canOperate: boolean,
- *          node?: string, uid?: string, onDone: () => Promise<void>}} props
+ *          node?: string, uid?: string, windows?: any[], onDone: () => Promise<void>}} props
  */
-export function ActionForm({ target, acknowledged = false, canOperate, node, uid, onDone }) {
+export function ActionForm({ target, acknowledged = false, canOperate, node, uid, windows = [], onDone }) {
   const [error, setError] = useState("");
   const details = useRef(null);
+  const formRef = useRef(null);
   if (!canOperate) return null;
   if (!window.isSecureContext) return html`<p class="muted">Open this page over HTTPS or loopback to use operator actions.</p>`;
   const maintenance = target === "node";
@@ -24,16 +38,15 @@ export function ActionForm({ target, acknowledged = false, canOperate, node, uid
     if (actionState.submitting) return;
     const data = new FormData(form);
     const payload = {note: data.get("note"), action: data.get("action")};
-    if (maintenance) Object.assign(payload, {node, minutes: Number(data.get("minutes")), action: "maintenance"});
-    else payload.uid = uid;
-    form.elements.token.value = "";
+    if (maintenance) {
+      Object.assign(payload, {node, minutes: Number(data.get("minutes")), action: "maintenance"});
+      // datetime-local is the browser's local time; send the moment it names.
+      const starts = String(data.get("starts") || "");
+      if (starts) payload.starts_at = new Date(starts).getTime() / 1000;
+    } else payload.uid = uid;
     actionState.submitting = true;
     try {
-      const r = await fetch("/api/actions", {method: "POST",
-        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + data.get("token")},
-        body: JSON.stringify(payload)});
-      const result = await r.json();
-      if (!r.ok) throw new Error(result.error);
+      await post(form, payload);
       if (form.isConnected) {
         form.reset();
         setError("");
@@ -45,11 +58,27 @@ export function ActionForm({ target, acknowledged = false, canOperate, node, uid
     } finally { actionState.submitting = false; }
   };
 
-  return html`<details ref=${details}><summary>${maintenance ? "Set or end maintenance" : "Acknowledge, comment or record a cause"}</summary>
-    <p class="muted">${maintenance ? "Mute notifications for this node. Use 0 minutes to end maintenance." :
+  const cancel = async id => {
+    const form = formRef.current;
+    if (!form || actionState.submitting) return;
+    if (!form.elements.token.value) { setError("Enter the operator token, then cancel."); return; }
+    actionState.submitting = true;
+    try { await post(form, {action: "maintenance_cancel", window: id}); setError(""); await onDone(); }
+    catch (err) { setError(err.message); }
+    finally { actionState.submitting = false; }
+  };
+
+  return html`<details ref=${details}><summary>${maintenance ? "Maintenance windows" : "Acknowledge, comment or record a cause"}</summary>
+    <p class="muted">${maintenance ? "Hold notifications for this node. Leave Starts empty to begin now; 0 minutes ends a running window. Incidents are still recorded, and one still open when the window ends alerts then." :
       "Acknowledging silences repeat notifications for this incident. Notes are visible to all readers."}</p>
-    <form data-target=${target} autocomplete="off" onSubmit=${submit}>
-      ${maintenance ? [html`<input type="number" aria-label="Minutes" name="minutes" min="0" max="10080" defaultValue="60" required />`, " minutes"] :
+    ${maintenance && windows.length ? html`<ul class="tape windows">${windows.map(w => html`<li key=${w.id}>
+      <span class=${"tag " + (w.state === "active" ? "warn" : "")}>${w.state}</span>
+      <span>${clock(w.from_ts)} – ${clock(w.until_ts)}</span><span class="muted">${w.note}</span>
+      <button type="button" onClick=${() => cancel(w.id)}>Cancel</button></li>`)}</ul>` : null}
+    <form ref=${formRef} data-target=${target} autocomplete="off" onSubmit=${submit}>
+      ${maintenance ? [
+        html`<label class="inline">Starts <input type="datetime-local" name="starts" aria-label="Starts (empty for now)" /></label>`,
+        html`<input type="number" aria-label="Minutes" name="minutes" min="0" max="10080" defaultValue="60" required />`, " minutes"] :
         html`<select name="action" aria-label="Action"><option value=${acknowledged ? "unack" : "ack"}>${acknowledged ? "Undo acknowledgement" : "Acknowledge"}</option>
           <option value="comment">Comment</option><option value="cause">Record cause</option></select>`}
       <input name="note" aria-label="Note" placeholder="Note" maxlength="2000" />
