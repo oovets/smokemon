@@ -422,9 +422,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict) or data.keys() - {"uses", "minutes", "site"}:
                 return self._send(400, {"error": "Invalid invitation options."})
             uses, minutes, site = data.get("uses", 10), data.get("minutes", 60), data.get("site", "")
-            command = enroll.install_command(config.PUBLIC_URL)
             with _lock:
                 code, expires = enroll.issue_grant(_conn, uses, minutes, site)
+            command = enroll.unattended_command(config.PUBLIC_URL, code)
         except (json.JSONDecodeError, UnicodeError, RecursionError):
             return self._send(400, {"error": "Invalid invitation request."})
         except ValueError:
@@ -434,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self._send(503, {"error": "Could not create an installation code."})
         # Never put codes in a GET, shared dashboard cache, URL or log.
-        payload = {"ok": True, "code": code, "command": command, "expires": expires,
+        payload = {"ok": True, "command": command, "expires": expires,
                    "uses": uses, "minutes": minutes, "site": site}
         self._write(200, json.dumps(payload).encode(), "application/json", no_store=True)
 

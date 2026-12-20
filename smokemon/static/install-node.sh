@@ -14,9 +14,11 @@ smokemon_install() {
     command -v iw >/dev/null || missing+=' iw'
     if [[ -n "$missing" && ! -f /etc/smokemon-desk.env ]]; then
         command -v apt-get >/dev/null || { echo "Install these packages and retry:$missing" >&2; exit 1; }
-        export DEBIAN_FRONTEND=noninteractive
-        apt-get update -qq </dev/null
-        apt-get install -y --no-install-recommends $missing </dev/null
+        # Keep local configuration and leave unrelated service restarts to the
+        # operator. Package tools do not need the dashboard's grant pipe.
+        export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+        apt-get update -qq </dev/null 3<&-
+        apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold $missing </dev/null 3<&-
     fi
     umask 077
     /usr/bin/python3 -IB - "$@" <<'SMOKEMON_PY'

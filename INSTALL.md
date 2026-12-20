@@ -124,25 +124,29 @@ incident-management permissions.
 
 **For each group**, open **Overview** or **Sites & nodes** and select
 **+ Add nodes**. Set a node limit, duration and optional site, then choose
-**Generate code**. Use **Copy command** to get the installation command and
-**Copy code** when the terminal prompts. The code is shown only in this dialog.
-Closing it clears the displayed value and leaves the code valid until its
-deadline or usage limit. Generating another code preserves existing ones.
+**Generate command** and **Copy command**. Run the same line on each node.
+It includes the group code and runs unattended as root or via `sudo -n`.
+If sudo requires a password, the command stops immediately. Run it from
+a root shell or authenticate with `sudo -v` first in the same terminal.
 
-You can also run `sudo smoke-invite` on the hub. Both methods default to
-ten nodes within 60 minutes. For a smaller group with a site label, run
-`sudo smoke-invite --uses 5 --minutes 30 --site west`.
+**Keep the command private.** It may remain in clipboard and shell history.
+Closing the dialog clears its contents. The code remains valid until its
+deadline or usage limit. Generating another command preserves existing ones.
 
-**On each node**, paste the printed command in an interactive terminal and
-enter the same code at the hidden prompt. For the example address above,
-the command is
+**For a hidden prompt instead**, run `sudo smoke-invite` on the hub.
+Both methods default to ten nodes within 60 minutes. For a smaller group
+with a site label, run `sudo smoke-invite --uses 5 --minutes 30 --site west`.
+Run the printed command in an interactive terminal on each node and enter
+the code when prompted. For the example address above, the command is
 
 ```bash
 curl -qfsS --noproxy '*' --interface tailscale0 http://100.80.90.10:8765/install | sudo bash
 ```
 
-The script uses the short hostname. To override a duplicate name, replace
-`sudo bash` with `sudo bash -s -- --node camera-07`. The installer verifies
+Both methods use the short hostname. To override a duplicate name, add
+`--node camera-07` after `--code-file /dev/fd/3` in the dashboard command
+or replace `sudo bash` with `sudo bash -s -- --node camera-07` in the
+interactive command. The installer verifies
 the archive checksum, creates a private node key, enables `smokemon-desk.service`
 and waits for a heartbeat acknowledgement. Look for `OK` and the node link.
 Re-running checks the installation and preserves its data and configuration.

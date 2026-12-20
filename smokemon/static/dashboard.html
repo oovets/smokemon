@@ -199,14 +199,12 @@ details>summary{color:var(--accent)}
 #invite-summary{overflow-wrap:anywhere;color:var(--accent)}
 #invite-result .title-row{margin-top:16px}
 #invite-result .title-row button{font-size:13px;padding:5px 10px}
-#invite-result input,#invite-result textarea{font:13px/1.6 ui-monospace,monospace;background:var(--bg);resize:none}
-#invite-result #invite-code{font-size:16px;letter-spacing:.03em}
+#invite-command{font:13px/1.6 ui-monospace,monospace;background:var(--bg);resize:none;
+  white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:12px}
 #invite-copy-status{flex:1;font-size:13px}
 @media(max-width:560px){
   #invite{padding:16px}
-  #invite-command{height:7.7em}
   #invite-form input{font-size:16px}
-  #invite-result #invite-code{font-size:14px}
   #v-overview .title-row .muted{display:none}
 }
 </style></head>
@@ -283,25 +281,21 @@ details>summary{color:var(--accent)}
     <button id="invite-close" type="button" aria-label="Close installation">×</button>
   </div>
   <form id="invite-form" autocomplete="off" method="dialog">
-    <div class="wide muted">Use one code for a group of Linux machines running systemd and Tailscale. Each node gets its own key.</div>
+    <div class="wide muted">Use one command for a group of Linux machines running systemd and Tailscale. Each node gets its own key.</div>
     <label>Node limit<input type="number" name="uses" min="1" max="100" value="10" required autofocus></label>
     <label>Valid for <small>(minutes)</small><input type="number" name="minutes" min="1" max="1440" value="60" required></label>
     <label class="wide">Site <small>(optional)</small><input name="site" maxlength="80" placeholder="e.g. Stockholm"></label>
     <div id="invite-error" class="wide bad" role="alert"></div>
-    <div class="actions wide"><button id="invite-generate" class="primary">Generate code</button></div>
+    <div class="actions wide"><button id="invite-generate" class="primary">Generate command</button></div>
   </form>
   <div id="invite-result" hidden>
     <p id="invite-summary"></p>
-    <div class="title-row"><label for="invite-command">1. Run on each node</label>
+    <div class="title-row"><label for="invite-command">Run on each node</label>
       <button data-copy="invite-command">Copy command</button>
     </div>
-    <textarea id="invite-command" rows="2" readonly spellcheck="false" autocomplete="off"></textarea>
-    <div class="title-row"><label for="invite-code">2. Paste at the prompt</label>
-      <button data-copy="invite-code">Copy code</button>
-    </div>
-    <input id="invite-code" readonly spellcheck="false" autocomplete="off">
-    <p><small>The terminal hides your input. Wait for OK and a link to the node.</small></p>
-    <small>Keep this code private. Once you close this window, you can't view it again.</small>
+    <textarea id="invite-command" rows="2" wrap="soft" readonly spellcheck="false" autocomplete="off"></textarea>
+    <p>Run as root or with sudo that works without a password prompt. Wait for OK and a link to the node.</p>
+    <small><strong class="warn">Keep this command private.</strong> It includes the installation code and may stay in your shell history. Copy it before closing this window.</small>
     <div class="actions">
       <span id="invite-copy-status" role="status"></span>
       <button class="primary" id="invite-done">Done</button>
@@ -917,17 +911,23 @@ async function loadTrends(id) {
 
 // Keep the code in the dialog only. Automatic dashboard refreshes leave the
 // dialog in place. A late response cannot fill a newly opened dialog.
-const invite = $("#invite"), inviteForm = $("#invite-form");
+const invite = $("#invite"), inviteForm = $("#invite-form"), inviteCommand = $("#invite-command");
 let inviteRequest, inviteExpiry;
+function fitInviteCommand() {
+  if (!invite.open || !inviteCommand.value) return;
+  inviteCommand.style.height = "auto";
+  inviteCommand.style.height = (inviteCommand.scrollHeight + 2) + "px";
+}
+window.addEventListener("resize",fitInviteCommand);
 function clearInvite() {
   inviteRequest?.abort();
   clearTimeout(inviteExpiry);
   inviteForm.reset();
   inviteForm.hidden = false;
   $("#invite-generate").disabled = false;
-  $("#invite-generate").textContent = "Generate code";
+  $("#invite-generate").textContent = "Generate command";
   $("#invite-result").hidden = true;
-  for (const id of ["#invite-code","#invite-command"]) $(id).value = "";
+  inviteCommand.value = "";
   for (const id of ["#invite-copy-status","#invite-summary","#invite-error"]) $(id).textContent = "";
 }
 for (const button of document.querySelectorAll("[data-invite]")) {
@@ -955,20 +955,20 @@ inviteForm.onsubmit = async e => {
     });
     const data = await r.json();
     if (!invite.open || request.signal.aborted) return;
-    if (!r.ok || !data.ok || !data.code || !data.command || !Number.isFinite(data.expires)) {
-      error.textContent = data.error || "Could not generate an installation code.";
+    if (!r.ok || !data.ok || !data.command || !Number.isFinite(data.expires)) {
+      error.textContent = data.error || "Could not generate an installation command.";
       return;
     }
     $("#invite-summary").textContent = (data.site ? data.site+" · " : "") + "Up to "+data.uses+
       (data.uses===1 ? " node" : " nodes")+" · Expires "+exactTime(data.expires);
-    $("#invite-command").value = data.command;
-    $("#invite-code").value = data.code;
+    inviteCommand.value = data.command;
     inviteForm.hidden = true;
     $("#invite-result").hidden = false;
+    fitInviteCommand();
     invite.querySelector("[data-copy]").focus();
     inviteExpiry = setTimeout(()=>{
       clearInvite();
-      error.textContent = "This code has expired. Generate a new one to add more nodes.";
+      error.textContent = "This command has expired. Generate a new one to add more nodes.";
       submit.focus();
     },Math.max(0,data.expires*1000-Date.now()));
   } catch {
@@ -976,32 +976,29 @@ inviteForm.onsubmit = async e => {
   } finally {
     if (!request.signal.aborted) {
       submit.disabled = false;
-      submit.textContent = "Generate code";
+      submit.textContent = "Generate command";
     }
   }
 };
-for (const button of invite.querySelectorAll("[data-copy]")) {
-  button.onclick = async () => {
-    const field = document.getElementById(button.dataset.copy), status = $("#invite-copy-status");
-    const text = field.value;
-    if (!text) return;
-    let copied = false;
-    if (navigator.clipboard?.writeText) {
-      try { await navigator.clipboard.writeText(text); copied = true; } catch {}
-    }
-    if (!invite.open || text !== field.value) return;
-    if (!copied) {
-      // Plain HTTP over Tailscale lacks the asynchronous clipboard API.
-      field.focus();
-      field.select();
-      try { copied = document.execCommand("copy"); } catch {}
-      if (copied) button.focus({preventScroll:true});
-    }
-    status.className = copied ? "ok" : "warn";
-    status.textContent = copied ? (field.id==="invite-code" ? "Code copied" : "Command copied")
-      : "Text selected. Press Ctrl+C or ⌘C, or choose Copy.";
-  };
-}
+invite.querySelector("[data-copy]").onclick = async e => {
+  const button = e.currentTarget, status = $("#invite-copy-status");
+  const text = inviteCommand.value;
+  if (!text) return;
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+  }
+  if (!invite.open || text !== inviteCommand.value) return;
+  if (!copied) {
+    // Plain HTTP over Tailscale lacks the asynchronous clipboard API.
+    inviteCommand.focus();
+    inviteCommand.select();
+    try { copied = document.execCommand("copy"); } catch {}
+    if (copied) button.focus({preventScroll:true});
+  }
+  status.className = copied ? "ok" : "warn";
+  status.textContent = copied ? "Command copied" : "Text selected. Press Ctrl+C or ⌘C, or choose Copy.";
+};
 
 let parentHash = "#overview";
 function route() {
