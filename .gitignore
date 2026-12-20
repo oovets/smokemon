@@ -242,3 +242,6 @@ graphs/
 
 # per-host output from scripts/fleet-reprovision.sh
 .fleet-logs/
+
+# Operator-managed integration credentials next to the hub database
+*.secrets/

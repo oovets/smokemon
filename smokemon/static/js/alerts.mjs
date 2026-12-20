@@ -2,6 +2,7 @@
 // Alerts tab: where notifications go, which alerts the hub is tracking and what happened to each.
 import { clock, dur } from "./format.mjs";
 import { html } from "./html.mjs";
+import { RuleManager } from "./rules.mjs";
 import { link, tag } from "./ui.mjs";
 
 const SEVERITY = {1: "info", 2: "warn", 3: "error", 4: "crit"};
@@ -9,20 +10,24 @@ const STATUS = {
   sent: ["sent", "ok", "Delivered to the destination."],
   held: ["held", "warn", "Not paged: the node is in maintenance or the incident is acknowledged."],
   muted: ["muted", "", "Not paged: matches SMOKEMON_ALERT_MUTE."],
-  tracked: ["tracked", "", "Tracked only: no destination is configured."],
-  unsent: ["not sent", "err", "The last send failed; it is retried on the next pass."],
+  tracked: ["tracked", "", "No matching delivery yet."],
+  partial: ["retrying", "warn", "At least one delivery needs a retry."],
+  scheduled: ["recovered", "ok", "Recovery will be sent in the next delivery window."],
+  queued: ["queued", "warn", "Waiting for delivery."],
+  unsent: ["not sent", "err", "The hub will retry eligible alerts. See delivery history for details."],
 };
 
 function Destination({ a }) {
   const d = a.destination;
   return html`<div class="frame destination">
-    <div class="flex"><span class=${"led " + (d.kind ? "ok" : "unknown")}></span>
-      <h3>${d.kind ? d.kind + " · " + d.host : "No destination configured"}</h3></div>
-    <p class="muted">${d.kind ? "Only the kind and host are shown here; the full address stays on the hub." :
-      a.tracking ? "Alerts are tracked below but nothing is sent. Set SMOKEMON_NOTIFY_URL on the hub to page an ntfy topic, Slack, Discord or any JSON webhook." :
-        "The alert pass is off (SMOKEMON_ALERT_TRACK=0 and no SMOKEMON_NOTIFY_URL)."}</p>
+    <div class="flex"><span class=${"led " + (d.kind || a.active_rules ? "ok" : "unknown")}></span>
+      <h3>${d.kind ? "Environment · " + d.kind + " · " + d.host : a.active_rules ? "Rule delivery" : "Tracking"}</h3></div>
+    <p class="muted">${d.kind ? "The environment destination runs independently of dashboard rules." :
+      a.active_rules ? "Each rule chooses its own severity and destinations." :
+      a.tracking ? "Tracking only. Add an integration and an alert rule to send notifications." :
+        "Tracking is off. Enabling a rule with an active destination starts delivery."}</p>
     <div class="kv">
-      <div><span>Pages from</span>${SEVERITY[a.min_severity] || a.min_severity}</div>
+      <div><span>${d.kind ? "Environment from" : "Tracking default"}</span>${SEVERITY[a.min_severity] || a.min_severity}</div>
       <div><span>Repeats after</span>${dur(a.renotify_s)}</div>
       <div><span>Recoveries</span>${a.notify_resolved ? "sent" : "not sent"}</div>
       <div><span>Checked every</span>${dur(a.eval_interval_s)}</div>
@@ -31,11 +36,12 @@ function Destination({ a }) {
   </div>`;
 }
 
-export function AlertsSection({ on, data, fleet }) {
+export function AlertsSection({ on, data, fleet, routing, onDone }) {
   let body = null;
   if (on && data) {
     const windows = data.windows || [];
     body = [
+      routing ? html`<${RuleManager} data=${routing} fleet=${fleet} onDone=${onDone} />` : null,
       html`<${Destination} a=${data} />`,
       html`<h3 class="panel-title">Maintenance windows</h3>`,
       windows.length ? html`<ul class="tape">${windows.map(w => html`<li key=${w.id}>
@@ -51,15 +57,16 @@ export function AlertsSection({ on, data, fleet }) {
         <tbody>${data.alerts.map(r => {
           const [label, tone, why] = STATUS[r.status] || [r.status, "", ""];
           // Incident alerts are keyed by uid; node health alerts by "silent:<node>" or "coverage:<node>".
-          const what = r.key.includes(":") ? r.detail : [r.kind, r.label === "-" ? "" : r.label].join(" ").trim();
+          const what = ["contact", "coverage"].includes(r.kind) ? r.detail : [r.kind, r.label === "-" ? "" : r.label].join(" ").trim();
           return html`<tr key=${r.key}><td>${clock(r.first_ts)}</td><td>${tag(SEVERITY[r.severity] || r.severity,
             r.severity >= 3 ? "err" : r.severity === 2 ? "warn" : "")}</td>
             <td>${link("node", r.node)}</td>
-            <td>${r.key.includes(":") ? what : link("incident", r.key, what)}</td>
+            <td>${["contact", "coverage"].includes(r.kind) ? what : link("incident", r.key, what)}</td>
             <td>${r.notified_ts ? clock(r.notified_ts) : "—"}</td>
-            <td><span title=${why}>${tag(label, tone)}</span></td></tr>`;
+            <td><span title=${why}>${tag(label, tone)}</span>
+              ${(r.deliveries || []).map(d => html`<div class="mono">${d.name} · ${d.retry_at ? "retry " + clock(d.retry_at) : d.pending || "sent"}</div>`)}</td></tr>`;
         })}</tbody></table></div>` :
-        html`<div class="empty">No alerts are firing.</div>`,
+        html`<div class="empty">No alerts are being tracked.</div>`,
     ];
   }
   return html`<section id="v-alerts" class=${on ? "on" : ""}><h2>Alerts</h2><div id="alerts">${body}</div></section>`;

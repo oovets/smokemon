@@ -42,6 +42,11 @@ Keep the read API and dashboard on a trusted network. Operators with the
 separate, optional operator token can acknowledge a fault, record a cause or
 set a maintenance window. Use HTTPS or loopback for those actions.
 
+Use **Integrations** to add and test a Slack channel or another destination.
+In **Alerts**, select the recipients, set conditions and delivery hours, then
+preview matches over seven days. See [alert rules and integrations](INSTALL.md#alert-rules-and-integrations)
+for setup, delivery behaviour and credential backups.
+
 ## Investigate a disturbance
 
 1. **Check coverage.** Overview identifies silent nodes, missing probe results
@@ -104,5 +109,6 @@ installed Chrome browser.
 
 ```bash
 uv run --no-project --python 3.12 --with playwright python scripts/check_dashboard.py
+uv run --no-project --python 3.12 --with playwright python scripts/check_alert_dashboard.py
 uv run --no-project --python 3.12 --with playwright python scripts/check_wifi_dashboard.py
 ```

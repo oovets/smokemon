@@ -404,7 +404,7 @@ def open_incident_alerts(conn, now: float | None = None) -> dict[str, dict]:
             detail += f", worst {inc['worst_value']:g}{inc['unit']}"
         out[inc["uid"]] = {"key": inc["uid"], "node": inc["node"], "kind": inc["signal"],
                            "label": inc["entity"] or "-", "severity": _rank(inc["severity"]),
-                           "detail": detail, "site":inc["site"], "opened_ts":inc["opened_ts"],
+                           "worst_value": inc["worst_value"], "detail": detail, "site":inc["site"], "opened_ts":inc["opened_ts"],
                            "suppressed":bool(inc["maintenance_until"] or triage.acknowledged(conn,inc["uid"]))}
     return out
 
@@ -464,25 +464,41 @@ def alerts_view(conn, now: float | None = None) -> dict:
     next pass)."""
     from urllib.parse import urlparse
 
-    from . import alerts, notify, triage
+    from . import alerts, integrations, notify, triage
 
     now = time.time() if now is None else now
     url = config.NOTIFY_URL
+    targets = integrations.directory(conn)
+    enabled = {i for i, t in targets.items() if t["enabled"]}
+    managed = [r for r in integrations.rules(conn) if r["enabled"] and enabled.intersection(r["targets"])]
+    deliveries = {}
+    for key, i, sent, pending, failures, retry in conn.execute(
+        "SELECT key,target,sent,pending,failures,retry_at FROM alert_delivery ORDER BY key,target"
+    ):
+        if i in enabled and (sent or pending):
+            deliveries.setdefault(key, []).append(dict(name=targets[i]["name"], sent=sent, pending=pending,
+                                                        failures=failures, retry_at=retry))
     snapshot = _snapshot(conn, now)
     rows = []
     for key, row in alerts.load_state(conn, now).items():
         node = snapshot.get(row["node"], {})
         held = bool(node.get("maintenance_until")) or triage.acknowledged(conn, key)
         muted = alerts._muted(key)
-        status = ("sent" if row["notified_ts"] else "held" if held else "muted" if muted
-                  else "unsent" if url else "tracked")
+        receipts = deliveries.get(key, [])
+        sent = any(d["sent"] for d in receipts)
+        failed = any(d["failures"] for d in receipts)
+        status = ("held" if held else "muted" if muted else "partial" if failed and sent else "unsent" if failed
+                  else "scheduled" if any(d["pending"] == "scheduled" for d in receipts)
+                  else "queued" if any(d["pending"] for d in receipts) else "sent" if sent
+                  else "unsent" if url and row["severity"] >= config.NOTIFY_MIN_SEVERITY else "tracked")
         rows.append({"key": key, "node": row["node"], "kind": row["kind"], "label": row["label"],
                      "severity": row["severity"], "detail": row["detail"], "first_ts": row["first_ts"],
-                     "notified_ts": row["notified_ts"], "status": status,
+                     "notified_ts": row["notified_ts"], "status": status, "deliveries": receipts,
                      "maintenance_until": node.get("maintenance_until")})
     rows.sort(key=lambda r: (-(r["severity"] or 0), r["first_ts"] or 0))
     return {
-        "tracking": bool(config.ALERT_TRACK or url),
+        "tracking": bool(config.ALERT_TRACK or url or managed),
+        "active_rules": len(managed),
         "destination": {"kind": (config.NOTIFY_KIND or notify.detect_kind(url)) if url else None,
                         "host": urlparse(url).hostname if url else None},
         "min_severity": config.NOTIFY_MIN_SEVERITY,

@@ -3,6 +3,7 @@ via POST /ingest and writes a hub DB (same schema + node + src_id). Idempotent v
 UNIQUE(node,generation,src_id) + conflict handling in one transaction. Stdlib http.server."""
 
 import collections
+import concurrent.futures
 import hmac
 import json
 import math
@@ -13,7 +14,21 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import alerts, config, core, enroll, hubapi, notify, schema, storage, triage, updates, wifiapi
+from . import (
+    config,
+    core,
+    delivery,
+    enroll,
+    hubapi,
+    integrations,
+    notify,
+    routing,
+    schema,
+    storage,
+    triage,
+    updates,
+    wifiapi,
+)
 
 _conn = None              # writer connection: ingest + housekeeping, guarded by _lock
 _lock = threading.Lock()  # serialize writes to the single sqlite connection
@@ -32,6 +47,9 @@ _resp_cache: collections.OrderedDict[str, tuple[float, object]] = collections.Or
 _resp_cache_locks: dict[str, threading.Lock] = {}
 _resp_meta_lock = threading.Lock()
 _hub_cols: dict[str, set[str]] = {}
+_settings_epoch = 0  # invalidate alert plans if an operator changes routing during a pass
+_test_slots = threading.BoundedSemaphore(4)
+_preview_slot = threading.BoundedSemaphore(1)
 _last_prune = 0.0  # ingest_log housekeeping throttle (prune at most hourly)
 _INGEST_LOG_RETENTION_S = 14 * 86400
 
@@ -440,6 +458,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/inventory":
                 with _read_lock:
                     return self._send(200, hubapi.inventory(_ro_conn))
+            if u.path == "/api/integrations":
+                data = _ro_call(integrations.view)
+                return self._write(200, json.dumps(data).encode(), "application/json", no_store=True)
             if u.path == "/api/alerts":
                 data = _cached("alerts", lambda: _ro_call(hubapi.alerts_view), ttl=10.0)
                 return self._send(200, data)
@@ -547,8 +568,75 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(503, {"error": "Could not check the update. Try again."})
         return self._write(200, json.dumps(reply).encode(), "application/json", no_store=True)
 
+    def _manage_notifications(self, rules):
+        global _settings_epoch
+        if not config.OPERATOR_TOKEN:
+            return self._send(403, {"error": "Operator actions are disabled."})
+        auth = self.headers.get_all("Authorization", [])
+        if len(auth) != 1 or not hmac.compare_digest(auth[0].encode(), ("Bearer " + config.OPERATOR_TOKEN).encode()):
+            return self._send(401, {"error": "Operator token rejected."})
+        if (self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers
+                or len(self.headers.get_all("Content-Length", [])) != 1):
+            return self._send(400, {"error": "Expected a JSON request."})
+        try:
+            length = int(self.headers["Content-Length"])
+            if not 0 < length <= 16384:
+                return self._send(413, {"error": "Invalid request length."})
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise routing.Invalid("Expected a JSON object.")
+            if rules and data.get("action") == "preview":
+                if not _preview_slot.acquire(blocking=False):
+                    return self._send(429, {"error": "Another preview is running. Please retry."})
+                try:
+                    draft = {k: v for k, v in data.items() if k not in ("action", "id")}
+                    rule = routing.validate(draft, _ro_call(integrations.directory), preview=True)
+                    # Keep expensive history reads off the shared live-dashboard connection.
+                    conn = core.connect_ro(config.HUB_DB)
+                    try:
+                        conn.execute("BEGIN")
+                        reply = routing.preview(conn, rule, time.time())
+                    finally:
+                        conn.close()
+                finally:
+                    _preview_slot.release()
+            elif not rules and data.get("action") == "test":
+                if not _test_slots.acquire(blocking=False):
+                    return self._send(429, {"error": "Tests are busy. Please retry."})
+                try:
+                    target_id = routing.integer(data.get("id"), 0, 2**63 - 1)
+                    with _lock:
+                        target = integrations.directory(_conn).get(target_id)
+                        if target is None:
+                            raise routing.Invalid("Unknown integration.")
+                        target = _destination(target)
+                    title, error = delivery.send(target, "test", [])
+                    with _lock, _conn:
+                        delivery.finish(_conn, target, "test", [], title, error, time.time())
+                    reply = {"ok": not error, "error": error}
+                finally:
+                    _test_slots.release()
+            else:
+                change = integrations.change_rule if rules else integrations.change_target
+                with _lock:
+                    saved_id = change(_conn, data)
+                    _settings_epoch += 1
+                reply = {"ok": True, "id": saved_id}
+                _clear_alert_cache()
+        except routing.Invalid as e:
+            return self._send(400, {"error": str(e)})
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            return self._send(400, {"error": "Invalid notification settings."})
+        except Exception as e:
+            # URLs, tokens and provider replies must never be logged or echoed.
+            core.log(f"notification management failed ({type(e).__name__})")
+            return self._send(503, {"error": "Could not access notification settings."})
+        return self._write(200, json.dumps(reply).encode(), "application/json", no_store=True)
+
     def _do_post(self) -> None:
         u = urlparse(self.path)
+        if self.path in ("/api/integrations", "/api/alert-rules"):
+            return self._manage_notifications(rules=self.path == "/api/alert-rules")
         if self.path in ("/api/updates", "/api/updates/poll"):
             return self._update_request(poll=self.path == "/api/updates/poll")
         if self.path == "/api/invites":
@@ -649,21 +737,50 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def _clear_alert_cache():
+    with _resp_meta_lock:
+        _resp_cache.pop("alerts", None)
+
+
+def _destination(target):
+    try:
+        return integrations.destination(_conn, target)
+    except (OSError, ValueError, TypeError):
+        return dict(target, missing=True)
+
+
 def _alert_pass(now):
-    # Read a consistent snapshot. Never let a slow webhook hold a DB lock.
-    active, state = _ro_call(lambda c: (alerts.evaluate(c, now, include_health=True), alerts.load_state(c, now)))
-    firing, resolved = alerts.plan(active, state, now)
-    page_firing = alerts.to_page(firing)
-    page_resolved = alerts.to_page(resolved) if config.ALERT_NOTIFY_RESOLVED else []
-    title, body = alerts.render(page_firing, page_resolved)
-    sent = notify.send(title, body) if title else False
-    notified = {a["key"] for a in page_firing} if sent else set()
-    retry = set() if sent else {a["key"] for a in page_resolved}
-    # An expired rule is no longer active, but is never evidence of recovery.
-    remove = [a for a in resolved if a["key"] not in retry]
-    remove.extend({"key": k} for k, row in state.items() if row["retired"])
+    epoch = _settings_epoch
+    plan = _ro_call(lambda c: delivery.plan(c, now))
+    if plan is None:
+        return
     with _lock, _conn:
-        alerts.persist(_conn, active, remove, notified, now)
+        if epoch != _settings_epoch:
+            return
+        jobs = delivery.enqueue(_conn, plan, now)
+
+    def dispatch(job):
+        target, tasks = job
+        with _lock:
+            if epoch != _settings_epoch:
+                return
+            destination = _destination(target)
+        for event, group in tasks:
+            for batch in delivery.batches(target, event, group):
+                if epoch != _settings_epoch:
+                    return
+                title, error = delivery.send(destination, event, batch)
+                with _lock, _conn:
+                    delivery.finish(_conn, destination, event, batch, title, error, now)
+                if error:
+                    break
+
+    if len(jobs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="notify") as pool:
+            list(pool.map(dispatch, jobs))
+    elif jobs:
+        dispatch(jobs[0])
+    _clear_alert_cache()
 
 
 def _maintenance_pass(now):
@@ -701,8 +818,9 @@ def main() -> int:
 
     if config.HUB_RETENTION_DAYS > 0:
         schedule(config.HUB_PRUNE_INTERVAL, _maintenance_pass)
-    if config.ALERT_TRACK or config.NOTIFY_URL:  # background alert pass (track always, page if URL)
-        schedule(config.ALERT_EVAL_INTERVAL, _alert_pass)
+    # Rules can be enabled from the dashboard after startup, even with tracking off.
+    schedule(config.ALERT_EVAL_INTERVAL, _alert_pass)
+    if config.ALERT_TRACK or config.NOTIFY_URL:
         if config.NOTIFY_URL:
             core.log(
                 f"alert delivery on: every {config.ALERT_EVAL_INTERVAL:.0f}s "
@@ -711,7 +829,7 @@ def main() -> int:
             )
         else:
             core.log(
-                f"alert tracking on: every {config.ALERT_EVAL_INTERVAL:.0f}s (delivery off - no SMOKEMON_NOTIFY_URL)"
+                f"alert tracking on: every {config.ALERT_EVAL_INTERVAL:.0f}s (dashboard rules only)"
             )
     srv = ThreadingHTTPServer((config.HUB_BIND, config.HUB_PORT), Handler)
     core.log(
