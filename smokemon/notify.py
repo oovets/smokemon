@@ -55,7 +55,8 @@ def _slack(title, body):
             "unfurl_links": False, "unfurl_media": False}
 
 
-def build_request(url: str, title: str, body: str, kind: str | None = None) -> urllib.request.Request:
+def build_request(url: str, title: str, body: str, kind: str | None = None,
+                  *, slack_payload: dict | None = None) -> urllib.request.Request:
     """Per-kind POST request. ntfy takes a plain-text body with the title in a header;
     Slack/Discord want their chat JSON shape; generic gets {title, body, source}."""
     kind = kind or config.NOTIFY_KIND or detect_kind(url)
@@ -64,7 +65,7 @@ def build_request(url: str, title: str, body: str, kind: str | None = None) -> u
         safe_title = " ".join(title.splitlines()).encode("ascii", "replace").decode()
         headers = {"Title": safe_title[:240], "Content-Type": "text/plain; charset=utf-8"}
     elif kind == "slack":
-        data = json.dumps(_slack(title, body)).encode()
+        data = json.dumps(slack_payload if slack_payload is not None else _slack(title, body)).encode()
         headers = {"Content-Type": "application/json"}
     elif kind == "discord":
         data = json.dumps({"content": f"**{title}**\n{body}"[:2000], "allowed_mentions": {"parse": []}}).encode()
@@ -76,14 +77,15 @@ def build_request(url: str, title: str, body: str, kind: str | None = None) -> u
 
 
 def send(title: str, body: str, url: str | None = None, kind: str | None = None,
-         timeout: float = 15) -> bool:
+         timeout: float = 15, *, slack_payload: dict | None = None) -> bool:
     """POST one alert. Returns True on a 2xx. No-op (False) when no URL is configured."""
     url = url or config.NOTIFY_URL
     if not url:
         core.log("notify: SMOKEMON_NOTIFY_URL not set, skipping")
         return False
     try:
-        with urllib.request.urlopen(build_request(url, title, body, kind), timeout=timeout) as r:
+        request = build_request(url, title, body, kind, slack_payload=slack_payload)
+        with urllib.request.urlopen(request, timeout=timeout) as r:
             return 200 <= r.status < 300
     except (urllib.error.URLError, OSError, ValueError) as e:
         core.log(f"notify failed ({type(e).__name__})")

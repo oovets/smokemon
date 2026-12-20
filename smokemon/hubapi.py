@@ -410,7 +410,8 @@ def open_incident_alerts(conn, now: float | None = None) -> dict[str, dict]:
             detail += f", worst {inc['worst_value']:g}{inc['unit']}"
         out[inc["uid"]] = {"key": inc["uid"], "node": inc["node"], "kind": inc["signal"],
                            "label": inc["entity"] or "-", "severity": _rank(inc["severity"]),
-                           "worst_value": inc["worst_value"], "detail": detail, "site":inc["site"], "opened_ts":inc["opened_ts"],
+                           "worst_value": inc["worst_value"], "threshold": inc["threshold"],
+                           "detail": detail, "site":inc["site"], "opened_ts":inc["opened_ts"],
                            "suppressed":bool(inc["maintenance_until"] or triage.acknowledged(conn,inc["uid"]))}
     return out
 

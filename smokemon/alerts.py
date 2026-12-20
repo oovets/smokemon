@@ -8,7 +8,7 @@ import fnmatch
 import time
 from urllib.parse import quote
 
-from . import analyze, config, hubapi, triage
+from . import analyze, config, hubapi, query, triage
 
 
 def _key(a: dict) -> str:
@@ -60,6 +60,7 @@ def evaluate(conn, now: float | None = None, *, include_health=False, min_severi
                 "node": node,
                 "site": row["site"],
                 "kind": "contact" if lost else "coverage",
+                "faults": row["faults"] if not lost else [],
                 "label": row["site"] or "-",
                 "severity": severity,
                 "detail": detail,
@@ -88,8 +89,8 @@ def load_state(conn, now=None) -> dict[str, dict]:
     now = time.time() if now is None else now
     snapshot = hubapi._snapshot(conn, now)
     state = {}
-    for key, node, kind, label, sev, detail, first, notified, final, changed, opened in conn.execute(
-        "SELECT a.key,a.node,a.kind,a.label,a.severity,a.detail,a.first_ts,a.notified_ts,c.state,c.last_ts,c.opened_ts "
+    for key, node, kind, label, sev, detail, first, notified, recovered, final, changed, opened in conn.execute(
+        "SELECT a.key,a.node,a.kind,a.label,a.severity,a.detail,a.first_ts,a.notified_ts,a.recovered_ts,c.state,c.last_ts,c.opened_ts "
         "FROM alert_state a LEFT JOIN smoke_current c ON a.key=c.uid AND a.node=c.node"
     ):
         row = snapshot.get(node, {})
@@ -99,6 +100,19 @@ def load_state(conn, now=None) -> dict[str, dict]:
             closed = row.get("coverage") == "ok"
         else:
             closed = final == "closed" and changed <= now
+        since = opened if opened is not None else first
+        worst = threshold = None
+        if closed and kind in ("contact", "coverage"):
+            # A reconnect can upload hours of buffered heartbeats. Their sample
+            # times say nothing about when the hub confirmed recovery.
+            changed = recovered if recovered is not None else now
+        elif closed and notified is not None:
+            # A close may carry the clear threshold or omit the peak. Reuse the
+            # incident reducer to recover the firing threshold and final peak.
+            rows = query.load_incidents(conn, 0, now, node=node, uid=key)
+            if rows:
+                since = rows[0]["opened_ts"]
+                worst, threshold = rows[0]["worst_value"], rows[0]["threshold"]
         state[key] = dict(
             node=node,
             kind=kind,
@@ -106,9 +120,13 @@ def load_state(conn, now=None) -> dict[str, dict]:
             severity=sev,
             detail=detail,
             first_ts=first,
+            recovered_ts=recovered,
             notified_ts=notified,
             confirmed_closed=closed,
-            duration_s=max(0, changed - opened) if closed and opened is not None else None,
+            since=since,
+            duration_s=max(0, changed - since) if closed and changed is not None else None,
+            worst_value=worst,
+            threshold=threshold,
             site=row.get("site", ""),
             retired=(final == "expired" and changed <= now) or (final is None and kind not in ("coverage", "contact")),
             suppressed=bool(row.get("maintenance_until") or notified is None or triage.acknowledged(conn, key)),
@@ -216,20 +234,23 @@ def persist(conn, current: dict[str, dict], resolved: list[dict], notified_keys:
     for k, a in current.items():
         row = conn.execute("SELECT notified_ts FROM alert_state WHERE key=?", (k,)).fetchone()
         notified = now if k in notified_keys else (row[0] if row else None)
+        # Contact can already have been stale for some time at the first pass.
+        first = a.get("since", now) if a["kind"] == "contact" else now
         if row is None:
             conn.execute(
                 "INSERT INTO alert_state "
                 "(key, node, kind, label, severity, detail, first_ts, notified_ts) "
                 "VALUES (?,?,?,?,?,?,?,?)",
-                (k, a["node"], a["kind"], a.get("label", ""), a["severity"], a["detail"], now, notified),
+                (k, a["node"], a["kind"], a.get("label", ""), a["severity"], a["detail"], first, notified),
             )
         else:
             # A changing elapsed duration is rendered from fresh observations.
             # Avoid generating WAL every minute for an unchanged long outage.
             conn.execute(
-                "UPDATE alert_state SET severity=?, detail=?, notified_ts=? WHERE key=? "
-                "AND (severity IS NOT ? OR notified_ts IS NOT ?)",
-                (a["severity"], a["detail"], notified, k, a["severity"], notified),
+                "UPDATE alert_state SET severity=?, detail=?, notified_ts=?, "
+                "first_ts=CASE WHEN recovered_ts IS NULL THEN first_ts ELSE ? END, recovered_ts=NULL "
+                "WHERE key=? AND (severity IS NOT ? OR notified_ts IS NOT ? OR recovered_ts IS NOT NULL)",
+                (a["severity"], a["detail"], notified, first, k, a["severity"], notified),
             )
     for a in resolved:
         conn.execute("DELETE FROM alert_state WHERE key=?", (a["key"],))

@@ -18,7 +18,7 @@ from . import config, notify
 _TIMEOUT = 10
 
 
-def request(target, title, body, event, alert=None):
+def request(target, title, body, event, alert=None, *, slack_payload=None):
     kind, url = target["kind"], target["url"]
     if kind == "telegram":
         data = {"chat_id": target["chat"], "text": f"{title}\n{body}"[:4096],
@@ -39,7 +39,7 @@ def request(target, title, body, event, alert=None):
             data["payload"] = {"summary": body[:1024], "source": alert["node"],
                                "severity": ["", "info", "warning", "error", "critical"][alert["severity"]]}
     else:
-        return notify.build_request(url, title, body, kind)
+        return notify.build_request(url, title, body, kind, slack_payload=slack_payload)
     return urllib.request.Request(url, data=json.dumps(data).encode(), headers={"Content-Type": "application/json"})
 
 
@@ -93,19 +93,20 @@ def _email(address, title, body):
         smtp.send_message(message)
 
 
-def deliver(target, title, body, event, alert=None):
+def deliver(target, title, body, event, alert=None, *, slack_payload=None):
     """An empty error means accepted. Only fixed labels and numeric status codes leave this layer."""
     try:
         if target.get("missing"):
             return "Credentials unavailable. Replace the destination."
         if target["id"] == 0:
-            return "" if notify.send(title, body) else "Delivery failed"
+            options = {"slack_payload": slack_payload} if slack_payload is not None else {}
+            return "" if notify.send(title, body, **options) else "Delivery failed"
         if target["kind"] == "email":
             if not (config.SMTP_HOST and config.SMTP_FROM):
                 return "Configure SMTP on the hub."
             _email(target["address"], title, body)
             return ""
-        status = _post(request(target, title, body, event, alert))
+        status = _post(request(target, title, body, event, alert, slack_payload=slack_payload))
         return "" if 200 <= status < 300 else f"HTTP {status}"
     except PrivateAddress:
         return "Private destination blocked. Check the hub origin allowlist."

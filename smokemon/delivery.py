@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 
-from . import alerts, config, integrations, outbound, routing
+from . import alerts, config, integrations, outbound, routing, slack
 
 
 def _routes(active, targets, rules, now):
@@ -36,7 +36,9 @@ def plan(conn, now):
     state = alerts.load_state(conn, now)
     active = alerts.evaluate(conn, now, include_health=True, min_severity=minimum)
     for k, a in active.items():
-        a["since"] = a.get("opened_ts", min(a.get("since", now), state.get(k, {}).get("first_ts", now)))
+        previous = state.get(k, {})
+        first = previous.get("first_ts", now) if previous.get("recovered_ts") is None else now
+        a["since"] = a.get("opened_ts", min(a.get("since", now), first))
 
     receipts = {(k, i): (sent, pending, failures, retry, json.loads(ids))
                 for k, i, sent, pending, failures, retry, ids in
@@ -55,7 +57,7 @@ def plan(conn, now):
                 continue
             # A failed reminder through a new rule must not replace the rule that
             # successfully delivered the opening.
-            event, a = "firing", dict(active[k], route_ids=routes[k, i])
+            event, a = "firing", dict(active[k], route_ids=routes[k, i], duration_s=max(0, now - active[k]["since"]))
         elif (prev.get("confirmed_closed") and k not in active and sent is not None and i in targets
               and config.ALERT_NOTIFY_RESOLVED and not prev["suppressed"] and not alerts._muted(k)):
             # Use only the routes that actually sent the opening, even if the site count
@@ -89,6 +91,11 @@ def plan(conn, now):
 def enqueue(conn, plan, now):
     active, remove, cancel, queue, jobs, targets = plan
     alerts.persist(conn, active, remove, set(), now, commit=False)
+    # Health keys have no incident close timestamp. Freeze their duration on
+    # first confirmation, even when delivery is scheduled or needs a retry.
+    conn.executemany("""UPDATE alert_state SET recovered_ts=? WHERE key=? AND recovered_ts IS NULL
+                        AND kind IN ('contact','coverage')""",
+                     ((now, k) for k, _, event, _, _ in queue if event in ("scheduled", "resolved")))
     conn.executemany("UPDATE alert_delivery SET pending=NULL,failures=0,retry_at=NULL WHERE key=? AND target=?", cancel)
     conn.executemany("""
         INSERT INTO alert_delivery(key,target,pending,failures,rules) VALUES(?,?,?,?,?)
@@ -102,6 +109,9 @@ def enqueue(conn, plan, now):
 
 
 def batches(target, event, group):
+    if target["kind"] == "slack":
+        yield from slack.batches(group)
+        return
     # Keep a site outage together even if dozens of nodes disappeared. PagerDuty
     # follows one stable identity per source through both trigger and resolve.
     if target["kind"] == "pagerduty":
@@ -126,6 +136,9 @@ def batches(target, event, group):
 
 
 def send(target, event, group):
+    if target["kind"] == "slack":
+        title, payload = slack.render(event, group)
+        return title, outbound.deliver(target, title, payload["text"], event, slack_payload=payload)
     if event == "test":
         title, body = "Smokemon delivery test", "Test from the Smokemon hub. No incident was created."
     elif event == "firing":

@@ -516,7 +516,8 @@ for token entry.
    Use one integration per channel. The hub sends Slack Block Kit messages.
 2. Select **Send test** and confirm. This sends a real
    test to the saved destination, even when disabled. It creates no Smokemon
-   incident. Check **Delivery history** for acceptance or failure.
+   incident. Check **Delivery history** for acceptance or failure. Slack
+   tests use a fictional store and node to demonstrate the alert layout.
 3. Open **Alerts → Add rule**. Choose **Node offline** for missing heartbeats
    (`contact`) or **Site outage** for two or more nodes offline at the same
    site. Other presets include **Weak Wi-Fi**, **Unstable Wi-Fi**,
@@ -531,6 +532,14 @@ for token entry.
 6. Choose **Preview 7 days** to check matches without saving or sending.
    Select **Create rule** to save. Leave **Rule enabled** unchecked for a draft.
    On devices that prompt for a token, enter it again after previewing.
+
+Slack alerts from the hub use Swedish labels. The headline identifies the
+problem and the first row shows the store (**Butik**) and node (**Nod**).
+**Pågått i** shows the duration at delivery. **Varade i** shows how long
+the problem lasted when recovery was confirmed. Measurements include the
+recorded worst value and the detector threshold when available. Set
+`SMOKEMON_PUBLIC_URL` to link directly to the incident or node. During a
+shared outage, each affected node has its own duration and link.
 
 | Service | Destination |
 | --- | --- |

@@ -3,6 +3,9 @@
 ```text
 == unreleased ==
 
+- show store, node, symptom and duration in swedish slack alerts. include
+  the recorded peak and threshold when available. preview the same layout
+  with a clearly marked test in integrations.
 - allow trusted devices to manage alerts, integrations and incident actions
   directly from the dashboard. api tokens remain optional for other clients.
 - add rule presets for offline nodes, weak or unstable wi-fi and packet loss.

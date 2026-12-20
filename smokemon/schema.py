@@ -279,7 +279,9 @@ def init_hub(conn: sqlite3.Connection) -> None:
     conn.executescript(
         "CREATE TABLE IF NOT EXISTS alert_state ("
         "key TEXT PRIMARY KEY, node TEXT, kind TEXT, label TEXT, severity INTEGER, "
-        "detail TEXT, first_ts REAL, notified_ts REAL);")
+        "detail TEXT, first_ts REAL, notified_ts REAL, recovered_ts REAL);")
+    if "recovered_ts" not in {r[1] for r in conn.execute("PRAGMA table_info(alert_state)")}:
+        _safe_add_column(conn, "alert_state", "recovered_ts REAL")
     from . import integrations
     integrations.install(conn)
     # Enrollment is local to this hub. Neither the grants nor the credentials are shipped.
