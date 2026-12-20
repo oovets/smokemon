@@ -154,9 +154,10 @@ PING_LATE_MS = _i("SMOKEMON_PING_LATE_MS", "50")
 if not 0 < PING_LATE_MS < PING_TIMEOUT_MS:
     raise ValueError("Require 0 < SMOKEMON_PING_LATE_MS < SMOKEMON_PING_TIMEOUT_MS")
 
-# wifi (slow loop)
+# Detector sweep and passive Linux Wi-Fi polling have independent cadences.
 PROBE_INTERVAL = _f("SMOKEMON_PROBE_INTERVAL", "60")
-WIFI_ENABLED = os.environ.get("SMOKEMON_WIFI", "1") != "0"
+WIFI_INTERVAL = max(1.0, _f("SMOKEMON_WIFI_INTERVAL", "10"))
+WIFI_ENABLED = _enabled("SMOKEMON_WIFI", True)
 
 # ---------------------------------------------------------------------------
 # Incident detection. Normal operation is held in a bounded memory window and never

@@ -13,7 +13,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import alerts, config, core, enroll, hubapi, notify, schema, storage, triage
+from . import alerts, config, core, enroll, hubapi, notify, schema, storage, triage, wifiapi
 
 _conn = None              # writer connection: ingest + housekeeping, guarded by _lock
 _lock = threading.Lock()  # serialize writes to the single sqlite connection
@@ -360,6 +360,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data)
             if u.path == "/api/storage":
                 return self._send(200, _ro_call(storage.diagnostics))
+            if u.path == "/api/wifi":
+                node = qs.get("node", [""])[0]
+                if not node:
+                    return self._send(200, _cached("wifi", lambda: _ro_call(wifiapi.overview), ttl=30))
+                hours = max(24, min(hours, 720))
+                data = _cached(f"wifi:{hours}:{node}", lambda: _ro_call(lambda c: wifiapi.history(c, node, hours)), ttl=30)
+                if data is None:
+                    return self._send(404, {"error": "No such node"})
+                return self._send(200, data)
             if u.path == "/api/overview":
                 at = _past_time(qs)
                 if at is None:
@@ -646,7 +655,7 @@ def main() -> int:
         f"hub listening on {config.HUB_BIND}:{config.HUB_PORT} db={config.HUB_DB} "
         "(dashboard GET / · POST /ingest · GET /metrics /api/fleet /api/incidents "
         "/api/incident /api/density /api/logs /api/nodes /api/inventory "
-        "/api/hub-health /api/alerts /api/cost /api/ingest-rate)"
+        "/api/wifi /api/hub-health /api/alerts /api/cost /api/ingest-rate)"
     )
     try:
         srv.serve_forever()

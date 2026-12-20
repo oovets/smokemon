@@ -106,6 +106,7 @@ or running an offline compaction.
 | --- | --- |
 | `hub.py` | HTTP routing, ingest, operator writes, cache and background workers. GETs use a separate read-only SQLite connection. |
 | `hubapi.py` | Fleet snapshots, incident lists and evidence, overview, trends, inventory, logs, health and Prometheus metrics. Serves the UI shell `static/dashboard.html` and its modules from `static/`. |
+| `wifiapi.py` | Ranks sites for the last day, separates active radio links from standby, and aggregates wireless history and AP changes for `static/js/wifi.mjs`. |
 | `query.py`, `analyze.py` | Reconstruct incidents, load evidence, rank severity and group related occurrences for investigation. |
 | `triage.py` | Record acknowledgements, comments, causes and maintenance on the hub via the token-protected `POST /api/actions`. Operator changes leave the node log intact. |
 | `alerts.py`, `notify.py` | Track open incidents, lost contact and incomplete coverage. Apply mute and maintenance rules, group notifications, track delivery and send webhooks. |

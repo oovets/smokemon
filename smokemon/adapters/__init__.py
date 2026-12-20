@@ -7,7 +7,7 @@ site for host-shaped reads that may later need per-distro or per-board variants.
 Exports:
   read_net_counters()      -> [(iface, ibytes, obytes, ipkts, opkts)]  (raw, no relabel)
   detect_tailscale_iface() -> str | None
-  wifi_probe()             -> dict | None
+  wifi_probe(preferred)    -> dict with Wi-Fi state, numeric observations and opaque AP label
 """
 
 from .linux import detect_tailscale_iface, read_net_counters, read_net_errors, wifi_probe

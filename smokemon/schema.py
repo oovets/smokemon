@@ -56,7 +56,7 @@ _BODY = {
                   "open_incidents INTEGER, signals INTEGER, signal_kb REAL, "
                   "signal_drops INTEGER, ver TEXT, site TEXT, signal_drops_interval INTEGER, "
                   "probe_faults TEXT, ping_loss_pct REAL, ping_rtt_ms REAL, router_json TEXT, "
-                  "ping_late_pct REAL, ping_gateway_loss_pct REAL, ping_gateway_late_pct REAL, "
+                  "ping_late_pct REAL, ping_gateway_loss_pct REAL, ping_gateway_late_pct REAL, wifi_json TEXT, "
                   + _PING_DDL
                   # The hop past the gateway (opt-in "hop" target): address, mean loss, median RTT.
                   + ", ping_hop TEXT, ping_hop_loss_pct REAL, ping_hop_rtt_ms REAL",

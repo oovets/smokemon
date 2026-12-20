@@ -147,7 +147,8 @@ export function incidentView(i, now, h) {
   });
   const explain = i.signal === "ping.late" ? "Late replies arrived after the late threshold but before timeout." :
     i.signal.startsWith("ping.loss") ? "Loss is the share of probes without a reply by the timeout in one burst." : "";
-  return html`<div class="flex">${stateTag(i)} ${tag(i.severity)} ${i.site} ${link("node", i.node)} ${link("trend", i.node, "Trends")}</div>
+  return html`<div class="flex">${stateTag(i)} ${tag(i.severity)} ${i.site} ${link("node", i.node)} ${link("trend", i.node, "Trends")}
+      ${isPing || i.signal.startsWith("wifi.") ? link("wifi", i.node, "Wi-Fi") : null}</div>
     <h3>${i.signal} ${i.entity}</h3>
     <div class="mono muted">${link("incident", i.uid)} · Checked ${exactTime(now)}</div>
     <div class="kv">
@@ -161,10 +162,17 @@ export function incidentView(i, now, h) {
     </div>
     ${periods.reopens ? html`<p class="muted">Time open excludes closed intervals. The full span includes them.</p>` : null}
     ${isPing ? html`<p>${explain} <span class="muted">At last opening · ${settingsText}</span></p>` : null}
+    ${i.signal === "wifi.unstable" ? html`<p>Five-minute observation window · 0 = stable · 1 = unstable</p>` : null}
     <div class="verdict"><h4>Check first</h4><p><b>${i.finding}</b> · ${i.step}</p></div>
     ${i.detail ? html`<p class="muted">Last opening · ${exactTime(recorded?.ts)} · ${i.detail}</p>` : null}
     ${routeTrace(i)}
     ${i.context.length ? [html`<h2>${isPing ? "Same burst at first opening" : "Other checks at first opening"}</h2>`, ...i.context.map(s => {
+      if (s.signal.startsWith("wifi.")) {
+        const label = new Map([["wifi.swings", "Signal swings"], ["wifi.disconnects", "Disconnects"],
+          ["wifi.retries", "Retries"], ["wifi.failures", "Failed transmissions"]]).get(s.signal) || s.signal;
+        const unit = ["wifi.retries", "wifi.failures"].includes(s.signal) ? " per 100 TX packets" : s.signal === "wifi.rssi" ? " dBm" : "";
+        return html`<div class="mono">${exactTime(s.ts)} · ${label} · ${value(s.value, unit)}</div>`;
+      }
       const target = s.signal === "ping.gateway_loss" || s.signal === "ping.gateway_late" ? "gateway" :
         s.signal === "ping.hop_loss" || s.signal === "ping.hop_late" ? "ISP edge" :
         s.entity === i.entity ? "same target" : "other target";

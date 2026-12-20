@@ -21,6 +21,7 @@ baseline checkpoints and delivery cursors are accounted for separately.
 
 from __future__ import annotations
 
+import json
 import os
 import statistics
 import time
@@ -105,11 +106,13 @@ def collect(conn) -> None:
     errors = signals.probe_errors()
     ping_summary = _ping_summary(max(_last_beat, mono - config.HEARTBEAT_INTERVAL))
     from .probes import host as hostprobe  # local: keeps import order free of probe side effects
+    from .probes import wifi
 
     db_mb, wal_mb = _sizes(config.DB_PATH)
     free_gb, used_pct, inode_pct = _disk(config.DB_PATH)
     n_signals, sig_bytes = signals.stats()
     h = hostprobe.last()
+    wireless = wifi.summary(_last_beat, mono)
 
     schema.insert(conn, "heartbeats", [{
         "ts": now,
@@ -138,6 +141,7 @@ def collect(conn) -> None:
         "signal_drops_interval": drops - _last_drops if drops >= _last_drops else drops,
         "probe_faults": ",".join(sorted(errors)) or None,
         "site": config.SITE or None,
+        "wifi_json": json.dumps(wireless, separators=(",", ":"), allow_nan=False) if wireless else None,
         **ping_summary,
         "ver": __version__,
     }])

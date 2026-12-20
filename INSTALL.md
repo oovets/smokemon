@@ -209,8 +209,9 @@ ping and network probes
   SMOKEMON_FPING           fping path             (fallback: PATH lookup)
 
 Wi-Fi and host probes
-  SMOKEMON_PROBE_INTERVAL  seconds/cycle          (default 60)
+  SMOKEMON_PROBE_INTERVAL  seconds/detector sweep (default 60)
   SMOKEMON_WIFI            1/0 enable WiFi probe  (default 1)
+  SMOKEMON_WIFI_INTERVAL   seconds/radio sample   (default 10, minimum 1)
   SMOKEMON_HOST_INTERVAL   seconds/sample         (default 30)
   SMOKEMON_THROTTLE_TEMP   degC throttle ceiling; detect.RULES derives host.temp's trip/clear
                            from it, so a different SoC moves both by moving this one number
@@ -403,6 +404,7 @@ The hub listens on 8765/tcp. Writes go to `POST /ingest` with the `X-Smokemon-Ke
 | `GET /` | fleet dashboard (a static HTML asset) |
 | `GET /health` | `{"ok": true, ...}` |
 | `GET /metrics` | prometheus / openmetrics |
+| `GET /api/wifi` | Wi-Fi fleet and 24-hour site ranking. Add `?node=NAME&hours=168` for one node's history (24, 168 or 720 hours). |
 | `GET /api/*` | `overview` `storage` `trends` `nodes` `fleet` `incidents` `incident` `density` `logs` `inventory` `hub-health` `cost` `ingest-rate` |
 
 Use `/api/incident?uid=UID` for detail and `/api/trends?node=NAME` for
@@ -473,7 +475,7 @@ sudo systemctl restart smokemon-hub     apply hub settings
 | Symptom | First check |
 | --- | --- |
 | No ping observations | Check `fping` and the agent journal. The node service requests `CAP_NET_RAW`. |
-| No Wi-Fi readings | Verify that `iw dev` lists a wireless interface. |
+| No Wi-Fi readings | Check that `iw dev` lists the interface and the service account can run `iw dev IFACE link`. Some drivers omit packet counters. Verify that `SMOKEMON_WIFI` is enabled. |
 | No heartbeat | Run `sudo -u smokemon smoke doctor` on the node, then check its journal. |
 | Unknown incident | Inspect the last heartbeat and probe faults. Recovery is unconfirmed. |
 | No hub acknowledgement | Check the transport, destination, credentials and hub journal. |

@@ -54,6 +54,7 @@ SIGNAL_KINDS: dict[str, str] = {
     "disk.inode_used_pct": CAPACITY,
     "net.err_rate": COUNTER_RATE,
     "wifi.rssi": GAUGE,
+    "wifi.unstable": BINARY,
 }
 
 
@@ -127,6 +128,9 @@ RULES: dict[str, Rule] = {
     # inherits the fallback's "+" and opens an incident every time reception IMPROVES.
     "wifi.rssi": _r("wifi.rssi", direction="-", trip=-80.0, clear=-75.0, peak_mode="min",
                     for_s=120.0, clear_for_s=300.0, cooldown_s=900.0),
+    # Already evaluated over a rolling five-minute window on the active Wi-Fi link.
+    "wifi.unstable": _r("wifi.unstable", absolute=True, trip=0.5, clear=0.0,
+                        for_s=0.0, clear_for_s=60.0, cooldown_s=300.0),
 }
 
 FALLBACK = _r("*", trip_z=4.0, clear_z=3.0, for_s=60.0, clear_for_s=180.0, cooldown_s=600.0)

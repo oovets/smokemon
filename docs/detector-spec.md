@@ -173,6 +173,7 @@ python3 -c 'from smokemon import detect; [print(r) for r in detect.RULES.values(
 | host.psi_io         | gauge        | yes | +   | 40   | 15    | -      | -       | 120   | 300         | 900        | warn  | max  | 0         | 0         | 30    | -   |
 | net.err_rate        | counter_rate | yes | +   | 1    | 0.1   | -      | -       | 60    | 180         | 600        | warn  | max  | 0         | 0         | 30    | -   |
 | wifi.rssi           | gauge        | no  | -   | -80  | -75   | -      | -       | 120   | 300         | 900        | warn  | min  | 0         | 0         | 30    | -   |
+| wifi.unstable       | binary       | yes | +   | 0.5  | 0     | -      | -       | 0     | 60          | 300        | warn  | max  | 0         | 0         | 30    | -   |
 | `*` (fallback)      | gauge        | no  | +   | -    | -     | 4      | 3       | 60    | 180         | 600        | warn  | max  | 0         | 0         | 30    | -   |
 
 Notes on specific rules:
@@ -190,6 +191,12 @@ Notes on specific rules:
   path (baseline thawed) rather than `persistent` if it outlives `INCIDENT_MAX_OPEN_S`.
   Harmless in practice — thawing the baseline does not move a fixed `trip` — but it means a
   24-hour-long weak-signal condition is reported as expired rather than persistent.
+* **`wifi.unstable`** evaluates the active Linux wireless link over a rolling five minutes.
+  It trips on three signal changes of at least 12 dB between adjacent readings on the
+  same AP, two observed disconnections, or at least 30 retries or five failed transmissions
+  per 100 TX packets. Counter checks require at least 100 packets. Multiple retries
+  can occur per packet. These counts describe the radio link and can increase even
+  when the signal is strong. The incident clears after 60 seconds of stable observations.
 
 ### Application checks
 

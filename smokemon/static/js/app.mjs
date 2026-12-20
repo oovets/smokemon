@@ -24,13 +24,14 @@ import { ShareButtons, copyText, incidentSummary, permalink } from "./share.mjs"
 import { TrendsSection } from "./trends.mjs";
 import { hubTrust } from "./trust.mjs";
 import { tag } from "./ui.mjs";
+import { WifiSection } from "./wifi.mjs";
 
 const VIEWS = [["overview", "Overview"], ["incidents", "Incidents"], ["fleet", "Sites & nodes"],
-  ["history", "History"], ["trends", "Trends"], ["density", "Density"], ["logs", "Events"],
+  ["wifi", "Wi-Fi"], ["history", "History"], ["trends", "Trends"], ["density", "Density"], ["logs", "Events"],
   ["alerts", "Alerts"], ["health", "Hub trust"]];
 // Second key after "g" for each tab.
 const GOTO = {o: "overview", i: "incidents", n: "fleet", h: "history", t: "trends", d: "density",
-  e: "logs", a: "alerts", u: "health"};
+  w: "wifi", e: "logs", a: "alerts", u: "health"};
 const PAGE_SIZE = 50;
 
 // Colour theme: "auto" follows the system; the choice is kept per browser.
@@ -48,6 +49,7 @@ const S = {
   view: "overview", node: "", modalUID: "", parentHash: "#overview", offset: 0,
   version: 0, refreshing: false, failure: "", incidentWarning: "",
   filter: "", histHours: "24", trendNode: "", trendHours: "168",
+  wifi: /** @type {any} */ (null), wifiHours: "24",
   table: /** @type {any} */ (null), trends: /** @type {any} */ (null), density: null, logs: null,
   health: /** @type {any} */ (null), alerts: /** @type {any} */ (null), nodeInfo: /** @type {any} */ (null),
   incident: /** @type {any} */ (null),
@@ -103,6 +105,17 @@ async function loadTrends(id) {
   S.trends = data;
 }
 
+async function loadWifi(id) {
+  const node = S.node;
+  if (node && !S.fleet.some(n => n.node === node)) {
+    S.wifi = {error: "Unknown node. Choose a node from the list."};
+    return;
+  }
+  const query = node ? "?" + new URLSearchParams({node, hours: S.wifiHours}) : "";
+  const data = await get("/api/wifi" + query);
+  if (id === S.version) S.wifi = data;
+}
+
 async function loadHealth(id) {
   const [storage, hub, cost, ingest] = await Promise.all([get("/api/storage"), get("/api/hub-health"),
     get("/api/cost?hours=24"), get("/api/ingest-rate")]);
@@ -134,6 +147,7 @@ async function refresh() {
     if (S.view === "incidents" || S.view === "history") await loadTable(S.view === "history", id);
     if (S.view === "incidents" && S.node) await loadNodeInfo(id);
     if (S.view === "trends") await loadTrends(id);
+    if (S.view === "wifi") await loadWifi(id);
     if (S.view === "density") S.density = await get("/api/density?hours=168");
     if (S.view === "logs") S.logs = await get("/api/logs?hours=24&severity=elevated");
     if (S.view === "alerts") S.alerts = await get("/api/alerts");
@@ -142,6 +156,7 @@ async function refresh() {
     if (id !== S.version) return;
     S.failure = "Could not refresh. Displayed data may be stale. " + error.message;
     if (S.modalUID) S.incidentWarning = S.failure;
+    else if (S.view === "wifi") S.wifi = {error: "Wi-Fi measurements unavailable. Retrying on refresh."};
   } finally {
     if (id === S.version) { S.refreshing = false; paint(); }
   }
@@ -165,7 +180,9 @@ function route() {
     S.parentHash = "#" + hash;
     S.view = mode === "node" ? "incidents" : mode === "trend" ? "trends" :
       VIEWS.some(([v]) => v === mode) ? mode : "overview";
-    S.node = ["node", "history", "trend"].includes(mode) ? name : "";
+    S.node = ["node", "history", "trend", "wifi"].includes(mode) ? name : "";
+    S.wifi = null;
+    if (S.view === "wifi") window.scrollTo(0, 0);
     S.offset = 0;
     S.filter = "";
     S.table = null;
@@ -193,6 +210,7 @@ function paletteItems() {
       hint: m.severity, run: go("incident=" + enc(m.uid))})),
     ...S.fleet.map(n => ({group: "Nodes", label: n.node, hint: [n.site, n.state].filter(Boolean).join(" · "), run: go("node=" + enc(n.node))})),
     ...S.fleet.map(n => ({group: "Trends", label: n.node + " trends", run: go("trend=" + enc(n.node))})),
+    ...S.fleet.map(n => ({group: "Wi-Fi", label: n.node + " Wi-Fi", hint: n.site || "wifi", run: go("wifi=" + enc(n.node))})),
     {group: "Actions", label: "Copy link to this view", run: () => copyText(location.href)},
     {group: "Actions", label: "Refresh now", run: () => refresh()},
     ...[1, 3, 6, 12].map(h => ({group: "Replay", label: `Overview ${h} h ago`, hint: "[ and ] step 15 minutes",
@@ -313,6 +331,9 @@ function App() {
     <div class="title-row"><h2>Sites & nodes</h2>${inviteButton}</div>
     <div id="fleet-full">${view === "fleet" && o ? html`<${FleetView} fleet=${fleet} />` : null}</div>
   </section>
+  <${WifiSection} on=${view === "wifi"} fleet=${fleet} target=${S.node} hours=${S.wifiHours} data=${S.wifi}
+    onNode=${v => goto(v ? "wifi=" + encodeURIComponent(v) : "wifi")}
+    onHours=${v => { S.wifiHours = v; S.wifi = null; paint(); refresh(); }} />
   <${TrendsSection} on=${view === "trends"} fleet=${fleet} target=${S.trendNode} hours=${S.trendHours} data=${S.trends}
     onNode=${v => { location.hash = "trend=" + encodeURIComponent(v); }} onHours=${v => { S.trendHours = v; refresh(); }} />
   <${DensitySection} on=${view === "density"} data=${S.density} />

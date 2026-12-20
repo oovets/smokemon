@@ -55,6 +55,32 @@ def test_short_and_oversize():
             openwrt.parse(raw)
 
 
+@pytest.mark.parametrize("measured,weak,mean,weakest", [
+    (3, 1, -64, -82), (2, 0, -70, -75), (0, 0, None, None), (None, None, -66, None),
+])
+def test_router_client_summary(receiver, measured, weak, mean, weakest):
+    fields = {"wifi_measured": measured, "wifi_weak": weak, "wifi_rssi_dbm": mean,
+              "wifi_rssi_min_dbm": weakest}
+    raw = fields if measured is not None else {"wifi_rssi_dbm": mean}  # Earlier probe.
+    openwrt.record(receiver, openwrt.parse(encode(**raw)), None, 1000)
+    row, = receiver.execute("SELECT router_json FROM heartbeats").fetchone()
+    details = json.loads(row)
+    assert details["wifi_clients"] == 3
+    assert fields.items() <= details.items()
+
+
+@pytest.mark.parametrize("changes", [
+    {"wifi_measured": 4}, {"wifi_measured": None}, {"wifi_weak": 3},
+    {"wifi_weak": True}, {"wifi_weak": 0}, {"wifi_rssi_min_dbm": None},
+    {"wifi_rssi_min_dbm": -130}, {"wifi_rssi_dbm": -89}, {"wifi_rssi_min_dbm": -75},
+    {"wifi_measured": 0, "wifi_weak": 0}, {"wifi_clients": None}, {"wifi_stations": []},
+])
+def test_inconsistent_router_client_summary(changes):
+    fields = {"wifi_measured": 2, "wifi_weak": 1, "wifi_rssi_dbm": -70, "wifi_rssi_min_dbm": -81}
+    with pytest.raises(ValueError):
+        openwrt.parse(encode(**(fields | changes)))
+
+
 def test_deltas(receiver):
     previous = sample()
     s = sample(uptime_s=1060, cpu_total_ticks=16000, cpu_busy_ticks=7100,

@@ -20,17 +20,33 @@ SOCKET = "/run/smokemon-openwrt/submit.sock"
 MAX_LINE = 4096
 PORTS = ("wan", "lan")
 LINKS = tuple(f"{port}_{flow}" for port in PORTS for flow in ("rx", "tx"))
+WIFI_COUNTS = ("wifi_clients", "wifi_measured", "wifi_weak")
 COUNTERS = ("uptime_s", "cpu_total_ticks", "cpu_busy_ticks", "mem_total_kb", "mem_available_kb",
-            "wifi_clients", "conntrack_count", "conntrack_max", *(k + "_bytes" for k in LINKS))
+            *WIFI_COUNTS, "conntrack_count", "conntrack_max", *(k + "_bytes" for k in LINKS))
 STATUS = ("wan_up", "lan_up", "dns_ok")
 PING_FIELDS = (*schema.PING_PATH, "ping_late_pct", "ping_gateway_loss_pct", "ping_gateway_late_pct")
-RANGES = {"load1": (0, 1_000_000), "radio_temp_c": (-100, 250), "wifi_rssi_dbm": (-128, 0),
+RANGES = {"load1": (0, 1_000_000), "radio_temp_c": (-100, 250),
+          "wifi_rssi_dbm": (-128, 0), "wifi_rssi_min_dbm": (-127, -1),
           "ping_loss_pct": (0, 100), "ping_late_pct": (0, 100), "ping_gateway_loss_pct": (0, 100),
           "ping_gateway_late_pct": (0, 100), "ping_rtt_ms": (0, 120_000), "ping_rtt_mean_ms": (0, 120_000)}
 LABELS = ("model", "os_release")
 FIELDS = frozenset((*COUNTERS, *STATUS, *RANGES, *LABELS, *PING_FIELDS, "boot_id"))
-DETAILS = (*LABELS, *STATUS, "wifi_clients", "wifi_rssi_dbm", "radio_temp_c", "conntrack_count", "conntrack_max",
-           "ping_rtt_mean_ms")
+DETAILS = (*LABELS, *STATUS, *WIFI_COUNTS, "wifi_rssi_dbm", "wifi_rssi_min_dbm",
+           "radio_temp_c", "conntrack_count", "conntrack_max", "ping_rtt_mean_ms")
+
+
+def _validate_wifi(s: dict) -> None:
+    clients, measured, weak = (s.get(k) for k in WIFI_COUNTS)
+    mean, weakest = s.get("wifi_rssi_dbm"), s.get("wifi_rssi_min_dbm")
+    if measured is None and weak is None and weakest is None:
+        return  # Older probes supplied just the associated count and mean.
+    if None in (clients, measured, weak) or not weak <= measured <= clients:
+        raise ValueError("inconsistent Wi-Fi client counts")
+    if measured == 0:
+        if mean is not None or weakest is not None:
+            raise ValueError("RSSI without measurements")
+    elif mean is None or weakest is None or weakest > mean or (weakest < -75) != bool(weak):
+        raise ValueError("inconsistent Wi-Fi signal summary")
 
 
 def _validate_path(s: dict) -> None:
@@ -83,6 +99,7 @@ def parse(raw: bytes) -> dict:
         raise ValueError("missing router measurements")
     if (s.get("mem_available_kb") or 0) > s["mem_total_kb"]:
         raise ValueError("memory")
+    _validate_wifi(s)
     _validate_path(s)
     return s
 

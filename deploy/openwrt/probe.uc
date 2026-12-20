@@ -61,7 +61,7 @@ function network(bus, sample, name) {
 
 function wireless(bus, sample) {
     // Only export aggregates. The hostapd client table itself stays on the AP.
-    let radios = 0, count = 0, signals = 0, sum = 0;
+    let radios = 0, count = 0, signals = 0, sum = 0, weakest = null, weak = 0;
     for (let name in (bus?.list() || [])) {
         if (index(name, 'hostapd.') != 0)
             continue;
@@ -76,13 +76,20 @@ function wireless(bus, sample) {
             if (client.signal < 0 && client.signal > -128) {
                 sum += client.signal;
                 signals++;
+                if (weakest == null || client.signal < weakest)
+                    weakest = client.signal;
+                if (client.signal < -75)
+                    weak++;
             }
         }
     }
-    if (radios)
+    if (radios) {
         sample.wifi_clients = count;
-    if (signals)
-        sample.wifi_rssi_dbm = (1.0 * sum) / signals;
+        sample.wifi_measured = signals;
+        sample.wifi_weak = weak;
+        sample.wifi_rssi_min_dbm = weakest;
+        sample.wifi_rssi_dbm = signals ? (1.0 * sum) / signals : null;
+    }
 }
 
 function radio_temp() {
@@ -124,6 +131,9 @@ let sample = {
     conntrack_max: counter('/proc/sys/net/netfilter/nf_conntrack_max'),
     radio_temp_c: radio_temp(),
     wifi_clients: null,
+    wifi_measured: null,
+    wifi_weak: null,
+    wifi_rssi_min_dbm: null,
     wifi_rssi_dbm: null
 };
 cpu(sample);

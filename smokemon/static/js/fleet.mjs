@@ -90,7 +90,7 @@ export function nodeTile(n) {
     ${pingSummary(h)}
     <div class="warn">${coverage(n)}</div>
     ${n.maintenance_until ? tag("Maintenance until " + clock(n.maintenance_until), "warn") : null}
-    <div class="actions">${link("node", n.node, "Incidents")} ${link("trend", n.node, "Trends")} ${link("history", n.node, "History")}</div>
+    <div class="actions">${link("node", n.node, "Incidents")} ${link("wifi", n.node, "Wi-Fi")} ${link("trend", n.node, "Trends")} ${link("history", n.node, "History")}</div>
   </article>`;
 }
 
