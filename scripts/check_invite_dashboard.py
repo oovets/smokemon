@@ -106,7 +106,9 @@ def main():
             with sync_playwright() as pw:
                 args = ["--host-resolver-rules=MAP smoke.test 127.0.0.1", "--no-proxy-server"]
                 chrome = pw.chromium.launch(channel="chrome", headless=True, args=args)
-                check(chrome.new_page(), f"http://smoke.test:{server.server_port}")
+                # wait_for_function() evaluates its string with eval(), which the dashboard's
+                # Content-Security-Policy forbids; bypass it for the test driver only.
+                check(chrome.new_page(bypass_csp=True), f"http://smoke.test:{server.server_port}")
                 chrome.close()
             assert hub._conn.execute("SELECT COUNT(*) FROM node_invites").fetchone()[0] == 2
         finally:

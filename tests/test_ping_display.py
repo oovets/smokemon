@@ -1,28 +1,15 @@
 """Run incident and heartbeat renderers without a browser or external API."""
 
-import json
-import shutil
-import subprocess
-
-import pytest
-
-from smokemon import hubapi
+from dashboard_js import run_module
 
 
 def render(incident, heartbeat=None):
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("Rendering this dashboard regression requires Node.js")
-    script = hubapi.dashboard_html().split("<script>", 1)[1]
-    code = script.split('document.addEventListener("submit"', 1)[0]
-    code += script[script.index("function alarmPeriods("):script.index("async function showDetail(")]
-    code += """
-    const [i,h] = JSON.parse(require("fs").readFileSync(0, "utf8"));
-    const html = incidentView(i, 600, h);
-    console.log(JSON.stringify({periods:alarmPeriods(i,600), readings:readings(i), html}));
-    """
-    raw = json.dumps([incident, heartbeat])
-    return json.loads(subprocess.check_output([node, "-e", code], input=raw, text=True, timeout=10))
+    return run_module("""
+    import { alarmPeriods, incidentView, readings } from "@/js/incident.mjs";
+    import { toHTML } from "@render";
+    const [i, h] = input;
+    console.log(JSON.stringify({periods: alarmPeriods(i, 600), readings: readings(i), html: toHTML(incidentView(i, 600, h))}));
+    """, [incident, heartbeat])
 
 
 def test_repeated_loss_keeps_the_gaps_and_separates_latest_measurement_from_peak():

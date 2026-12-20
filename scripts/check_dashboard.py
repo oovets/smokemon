@@ -76,7 +76,8 @@ def check(page, base):
     page.goto(base + "/?refresh=600")
     page.wait_for_selector("#issues article")
     assert page.locator("#issues article").count() == 1
-    assert "Multiple nodes" in page.locator("#issues").inner_text()
+    # text_content, not inner_text: problem headlines are set in capitals by CSS.
+    assert "Multiple nodes" in page.locator("#issues").text_content()
     assert "pi-b" in page.locator("#coverage").inner_text()
     assert "200×" in page.locator("#recurring").inner_text()
     page.locator("#issues .actions a").first.click()
@@ -112,6 +113,7 @@ def check(page, base):
         ("health", "#storage .stat"),
         ("density", "#density tr"),
         ("logs", "#logs .empty"),
+        ("alerts", "#alerts .destination"),
         ("fleet", "#fleet-full .node"),
         ("overview", "#issues .case"),
     ]:

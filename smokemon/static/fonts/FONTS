@@ -1,0 +1,10 @@
+@fontsource-variable/archivo 5.3.1 (OFL-1.1)
+@fontsource/ibm-plex-sans 5.3.1 (OFL-1.1)
+@fontsource/ibm-plex-mono 5.3.2 (OFL-1.1)
+Latin subset, woff2. Copied by scripts/vendor-fonts.sh. Do not edit by hand.
+
+e3a28eade21a900c7155a247757f4b2834c07bb7ef07ad7efa55cebaac1e8f5e  archivo.woff2
+3b646991d30055a93a4ecc499713d4347953a74a947ecab435ab72070cbdab0e  plex-sans-400.woff2
+8960851d691c054ed38e259bdcf1a6190d157b4203ed5bb32c632a863fb8ec2f  plex-sans-600.woff2
+7ced53420784c93cecccb7c27237594f0e41e5a7990581565f0aef8eda9e9d2f  plex-mono-400.woff2
+cecb8f0bc58b996a828bc0a23e2814e4acec33f0f531adf565c0248e242061e1  plex-mono-600.woff2

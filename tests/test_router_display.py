@@ -1,12 +1,10 @@
 """Router summaries share the standard heartbeat transport and roster."""
 
 import json
-import shutil
 import sqlite3
-import subprocess
 from contextlib import closing
 
-import pytest
+from dashboard_js import run_module
 
 from smokemon import hub, hubapi, query, schema
 
@@ -38,9 +36,6 @@ def test_router_on_an_existing_hub(monkeypatch):
 
 
 def test_router_card_escapes_text_and_handles_partial_reports(seed):
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("Rendering this dashboard regression requires Node.js")
     sample = {"model": "<img>", "os_release": "OpenWrt", "wan_up": False, "lan_up": True,
               "wan_rx_bps": 0, "lan_tx_bps": 2100000, "dns_ok": False, "wifi_clients": 0,
               "wifi_rssi_dbm": None, "radio_temp_c": 49, "conntrack_count": 32, "conntrack_max": 4096}
@@ -49,12 +44,11 @@ def test_router_card_escapes_text_and_handles_partial_reports(seed):
     seed.heartbeat("partial", 100, router_json="{", temp_c=42)
     seed.heartbeat("empty", 100, router_json='{"model":" ", "wifi_clients":""}', temp_c=41)
     fleet = hubapi.fleet(seed.conn, now=101)
-    script = hubapi.dashboard_html().split("<script>", 1)[1].split("function renderFleet()", 1)[0]
-    script += """
-    const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));
-    console.log(JSON.stringify(Object.fromEntries(rows.map(n => [n.node, nodeTile(n)]))));
-    """
-    cards = json.loads(subprocess.check_output([node, "-e", script], input=json.dumps(fleet), text=True, timeout=10))
+    cards = run_module("""
+    import { nodeTile } from "@/js/fleet.mjs";
+    import { toHTML } from "@render";
+    console.log(JSON.stringify(Object.fromEntries(input.map(n => [n.node, toHTML(nodeTile(n))]))));
+    """, fleet)
     card = cards["openwrt"]
     for label in ("&lt;img&gt;", "WAN down", "LAN up", "RX 0 b/s", "TX 2.1 Mb/s", "DNS failed",
                   "Wi-Fi 0 clients", "Wi-Fi radio 49°C", "Conntrack 32 / 4096", "CPU 0%"):

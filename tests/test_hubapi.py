@@ -294,7 +294,9 @@ def test_dashboard_html_is_read_from_the_package():
     # Not the fallback, which is also valid HTML -- that is what makes a packaging mistake
     # look like a working page until you read the words on it.
     assert "missing from this install" not in html
-    assert "/api/incidents" in html
+    # The page itself is a shell: everything it renders comes from the entry module.
+    assert '<script type="module" src="/static/js/app.mjs">' in html
+    assert hubapi.static_asset("js/app.mjs") is not None
 
 
 def test_dashboard_html_missing_asset_degrades_to_a_message(monkeypatch):
@@ -308,7 +310,7 @@ def test_dashboard_html_missing_asset_degrades_to_a_message(monkeypatch):
 
 
 def test_favicon_is_an_svg():
-    assert hubapi.FAVICON_SVG.startswith(b"<svg") and b"#58a6ff" in hubapi.FAVICON_SVG
+    assert hubapi.FAVICON_SVG.startswith(b"<svg") and b"#e8461e" in hubapi.FAVICON_SVG
 
 
 def test_esc_escapes_html():
@@ -337,6 +339,12 @@ def test_dashboard_is_served_from_disk_and_is_packaged():
     data = cfg["tool"]["setuptools"].get("package-data", {}).get("smokemon", [])
     assert any(p.startswith("static") for p in data), \
         "static assets are not declared as package-data; the wheel would omit the dashboard"
+    # "static/*" does not reach into subdirectories, so each one the dashboard loads from must
+    # be listed or the wheel ships a page whose modules 404.
+    static = asset.parent
+    for sub in sorted({p.parent for p in static.rglob("*") if p.is_file()} - {static}):
+        pattern = sub.relative_to(static.parent).as_posix() + "/*"
+        assert pattern in data, f"{pattern} is missing from package-data"
 
 
 def test_dashboard_references_only_endpoints_that_exist():
@@ -346,8 +354,9 @@ def test_dashboard_references_only_endpoints_that_exist():
 
     from smokemon import hub
 
-    html = hubapi.dashboard_html()
-    used = set(re.findall(r'["`/](/api/[a-z-]+)', html))
+    static = Path(hubapi.__file__).with_name("static") / "js"
+    source = "\n".join(p.read_text() for p in sorted(static.glob("*.mjs")))
+    used = set(re.findall(r'["`/](/api/[a-z-]+)', source))
     # Exact POST routes compare the raw self.path to reject query parameters.
     served = set(re.findall(r'(?:u|self)\.path == "(/api/[a-z-]+)"', Path(hub.__file__).read_text()))
     assert used, "no API calls found in the dashboard -- the regex probably stopped matching"

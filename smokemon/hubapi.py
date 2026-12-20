@@ -18,6 +18,7 @@ Split out from hub.py so it can be unit-tested without a socket.
 from __future__ import annotations
 
 import html
+import re
 import time
 
 from . import analyze, config, current, query, triage
@@ -252,7 +253,10 @@ def overview(conn, now=None):
                 "step": step,
                 "state": root["state"],
                 "severity": root["severity"],
-                "members": [{k: i[k] for k in ("node", "uid", "signal", "entity", "acknowledged")} for i in members],
+                # Per symptom: enough to show which one started first and how far each went.
+                "members": [{k: i.get(k) for k in ("node", "uid", "signal", "entity", "acknowledged", "opened_ts",
+                                                   "severity", "state", "worst_value", "unit", "baseline")}
+                            for i in members],
             }
         )
     # Bound this summary to a small index tail. Full per-node history is
@@ -430,6 +434,48 @@ def inventory(conn, now: float | None = None) -> dict:
 
 # ---------- hub self-health ----------
 
+def alerts_view(conn, now: float | None = None) -> dict:
+    """What the hub's alert pass is doing, for the dashboard's Alerts tab.
+
+    The destination is reported by kind and host only: the full SMOKEMON_NOTIFY_URL usually
+    carries the secret (an ntfy topic, a webhook path), and every dashboard reader can see this.
+    Rows are the alerts alert_state currently tracks; `status` says what happened to each:
+    sent (notified_ts set), held (maintenance or acknowledged), muted (SMOKEMON_ALERT_MUTE),
+    tracked (no destination configured), or unsent (the last send failed and is retried on the
+    next pass)."""
+    from urllib.parse import urlparse
+
+    from . import alerts, notify, triage
+
+    now = time.time() if now is None else now
+    url = config.NOTIFY_URL
+    snapshot = _snapshot(conn, now)
+    rows = []
+    for key, row in alerts.load_state(conn, now).items():
+        node = snapshot.get(row["node"], {})
+        held = bool(node.get("maintenance_until")) or triage.acknowledged(conn, key)
+        muted = alerts._muted(key)
+        status = ("sent" if row["notified_ts"] else "held" if held else "muted" if muted
+                  else "unsent" if url else "tracked")
+        rows.append({"key": key, "node": row["node"], "kind": row["kind"], "label": row["label"],
+                     "severity": row["severity"], "detail": row["detail"], "first_ts": row["first_ts"],
+                     "notified_ts": row["notified_ts"], "status": status,
+                     "maintenance_until": node.get("maintenance_until")})
+    rows.sort(key=lambda r: (-(r["severity"] or 0), r["first_ts"] or 0))
+    return {
+        "tracking": bool(config.ALERT_TRACK or url),
+        "destination": {"kind": (config.NOTIFY_KIND or notify.detect_kind(url)) if url else None,
+                        "host": urlparse(url).hostname if url else None},
+        "min_severity": config.NOTIFY_MIN_SEVERITY,
+        "renotify_s": config.ALERT_RENOTIFY_S,
+        "notify_resolved": config.ALERT_NOTIFY_RESOLVED,
+        "eval_interval_s": config.ALERT_EVAL_INTERVAL,
+        "mute": list(config.ALERT_MUTE),
+        "alerts": rows,
+        "now": now,
+    }
+
+
 def hub_health(conn, now: float | None = None) -> dict:
     """What the hub knows about its own trustworthiness.
 
@@ -531,17 +577,47 @@ def dashboard_html() -> str:
                 "<p>dashboard.html is missing from this install.")
 
 
+# The page loads its own script and styles from /static/ and talks only to this hub, so nothing
+# inline and nothing third-party is ever needed. Framing is left to X-Frame-Options, which the
+# hub sets only when web invites are enabled, so this header does not change who may embed it.
+DASHBOARD_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                 "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'")
+
+_STATIC_TYPES = {".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                 ".woff2": "font/woff2"}
+# Lower-case path segments that start with a letter or digit, ending in a served extension.
+# No segment can be "." or "..", and percent-escapes never match, so a request cannot leave
+# smokemon/static/ or reach its other files (the node installer and unit file).
+_STATIC_NAME = re.compile(r"(?:[a-z0-9][a-z0-9_-]*/){0,3}[a-z0-9][a-z0-9_.-]*\.(?:mjs|css|woff2)")
+
+
+def static_asset(name: str) -> tuple[bytes, str] | None:
+    """Bytes and content type of a dashboard module, stylesheet or font under smokemon/static/.
+
+    `name` is the request path after /static/. Read through importlib.resources, like
+    dashboard_html(), so it works from the zipapp too. None for anything that is not a
+    .mjs, .css or .woff2 file inside static/."""
+    if not _STATIC_NAME.fullmatch(name):
+        return None
+    try:
+        from importlib import resources
+        data = resources.files("smokemon").joinpath("static", *name.split("/")).read_bytes()
+    except (OSError, KeyError, ModuleNotFoundError, AttributeError):
+        return None
+    return data, _STATIC_TYPES[name[name.rindex("."):]]
+
+
 def esc(v) -> str:
     return html.escape("" if v is None else str(v), quote=True)
 
 
-# Favicon: the brand sparkline on the dashboard's dark rounded tile, so the browser tab matches
-# the header and /favicon.ico stops 404ing.
+# Favicon: the detector mark from the dashboard header on a paper tile, so the browser tab
+# matches the page and /favicon.ico stops 404ing.
 FAVICON_SVG = (
     b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="32" height="32">'
-    b'<rect width="24" height="24" rx="5" fill="#0b0e14"/>'
-    b'<path d="M2 12h3.5l2-7 4 15 3-10 1.5 3H22" fill="none" stroke="#58a6ff" stroke-width="2" '
-    b'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    b'<rect width="24" height="24" rx="5" fill="#f1ede4"/>'
+    b'<circle cx="12" cy="12" r="9" fill="none" stroke="#1a1915" stroke-width="2.2"/>'
+    b'<circle cx="12" cy="12" r="3.2" fill="#e8461e"/></svg>'
 )
 
 

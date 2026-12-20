@@ -175,6 +175,20 @@ def test_every_read_route_answers(hub_ready):
         assert b"smokemon_node_live" in body
         status, body, hdrs = _get(port, "/")
         assert status == 200 and hdrs["Content-Type"].startswith("text/html")
+        assert "script-src 'self'" in hdrs["Content-Security-Policy"]
+        status, body, hdrs = _get(port, "/static/js/app.mjs")
+        assert status == 200 and hdrs["Content-Type"].startswith("text/javascript")
+        assert hdrs["X-Content-Type-Options"] == "nosniff" and b"import" in body
+        status, _, hdrs = _get(port, "/static/dashboard.css")
+        assert status == 200 and hdrs["Content-Type"].startswith("text/css")
+        status, _, hdrs = _get(port, "/static/fonts/archivo.woff2")
+        assert status == 200 and hdrs["Content-Type"] == "font/woff2"
+        assert "max-age" in hdrs["Cache-Control"] and "no-store" not in hdrs["Cache-Control"]
+        for blocked in ("/static/install-node.sh", "/static/node.service", "/static/../hub.py",
+                        "/static/js/%2e%2e/%2e%2e/hub.py", "/static/js/missing.mjs", "/static/vendor/VERSIONS"):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                _get(port, blocked)
+            assert refused.value.code == 404, blocked
         status, body, _ = _get(port, "/health")
         assert status == 200 and json.loads(body)["ok"] is True
     finally:
@@ -264,7 +278,7 @@ def test_favicon_served_not_404(hub_ready):
         for path in ("/favicon.svg", "/favicon.ico"):
             status, body, hdrs = _get(port, path)
             assert status == 200 and hdrs["Content-Type"] == "image/svg+xml"
-            assert body.startswith(b"<svg") and b"#58a6ff" in body
+            assert body.startswith(b"<svg") and body == hubapi.FAVICON_SVG
     finally:
         srv.shutdown()
         srv.server_close()
