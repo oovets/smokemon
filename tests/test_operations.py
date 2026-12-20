@@ -19,8 +19,6 @@ def reset(monkeypatch, tmp_path):
     detect.reset()
     baseline.reset()
     detect.reload_rules("")
-    monkeypatch.setattr(heartbeat, "_last_beat", 0.0)
-    monkeypatch.setattr(heartbeat, "_last_drops", 0)
     monkeypatch.setattr(events, "_active", set())
     monkeypatch.setattr(config, "ENV_FILE", str(tmp_path / "smoke.env"))
     yield
@@ -177,15 +175,18 @@ def test_stalled_worker_is_bounded(node_db, monkeypatch):
 
 def test_heartbeat_summary_resets_without_replaying_old_counts(node_db, monkeypatch):
     monkeypatch.setattr(config, "SITE", "stockholm-01")
-    signals.feed("ping.loss", "a", 0)
-    signals.feed("ping.loss", "b", 50)
-    signals.feed("ping.rtt_med", "a", 30)
-    signals.feed("ping.rtt_med", "b", 10)
+    # A newly started machine can have a smaller uptime than earlier simulated probes.
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+    signals.feed("ping.loss", "a", 0, mono=4)
+    signals.feed("ping.loss", "b", 50, mono=4)
+    signals.feed("ping.rtt_med", "a", 30, mono=4)
+    signals.feed("ping.rtt_med", "b", 10, mono=4)
     monkeypatch.setattr(signals, "_drops", 2)
     signals.report_probe("ping", "missing one target")
     collect._guarded("ping", lambda c: None, node_db)()
     heartbeat.collect(node_db)
     signals.report_probe("ping", None)
+    monkeypatch.setattr(time, "monotonic", lambda: 6.0)
     heartbeat.collect(node_db)
     rows = node_db.execute("SELECT site,signal_drops_interval,probe_faults,ping_loss_pct,ping_rtt_ms "
                            "FROM heartbeats ORDER BY id").fetchall()

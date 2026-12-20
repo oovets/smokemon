@@ -90,9 +90,18 @@ def seed(hub_conn):
 
 
 @pytest.fixture
-def node_db(tmp_db):
+def node_db(tmp_db, monkeypatch):
     """An initialised node-schema SQLite connection on an isolated DB; closed on teardown."""
-    from smokemon import core, schema
+    from smokemon import core, heartbeat, incidents, ping_path, schema
+    from smokemon.probes import ping
+
+    # Each DB simulates its own collector process, including its monotonic
+    # clock domain. A route change in another test cannot bound this summary.
+    monkeypatch.setattr(ping, "_path", ping_path.Path(None, None, ()))
+    monkeypatch.setattr(ping, "_path_since", 0.0)
+    monkeypatch.setattr(incidents, "_ping_path", ())
+    monkeypatch.setattr(heartbeat, "_last_beat", 0.0)
+    monkeypatch.setattr(heartbeat, "_last_drops", 0)
     conn = core.connect(str(tmp_db))
     schema.init_node(conn)
     try:
