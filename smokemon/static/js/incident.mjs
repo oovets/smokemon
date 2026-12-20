@@ -101,6 +101,35 @@ export function plot(i, points, periods) {
       "Dots show saved readings only. Gaps have no saved readings." : "No readings were retained for this incident."}</p>`;
 }
 
+/**
+ * Where along the route a loss incident sat when it first opened: this node, its gateway, the
+ * first router past it (when the opt-in "hop" target is measured) and the target. Built only
+ * from the same-burst context saved with the incident, so it shows what was measured, not a guess.
+ */
+export function routeTrace(i) {
+  if (!i.signal.startsWith("ping.loss")) return null;
+  const ctx = signal => i.context.find(c => c.signal === signal && c.value != null);
+  const gateway = ctx("ping.gateway_loss");
+  if (!gateway) return null;
+  const hop = ctx("ping.hop_loss");
+  const opened = i.transitions.find(t => t.transition === "open" && Number.isFinite(t.value));
+  const target = opened ? opened.value : i.worst_value;
+  const tone = v => v == null ? "unknown" : v === 0 ? "ok" : "bad";
+  const stops = [
+    {name: i.node, sub: "this node", v: 0, self: true},
+    {name: "gateway", sub: gateway.entity, v: gateway.value},
+    {name: "ISP edge", sub: hop ? hop.entity : "not measured", v: hop ? hop.value : null},
+    {name: i.entity, sub: "target", v: target},
+  ];
+  return html`<div class="route" role="img" aria-label=${"Loss at first opening: " + stops.slice(1).map(s => s.name + " " + (s.v == null ? "not measured" : value(s.v, "%"))).join(", ")}>
+    <h4>Where it breaks · at first opening</h4>
+    <ol>${stops.map((s, j) => [
+      j ? html`<li class=${"link " + tone(s.v)} aria-hidden="true"><span>${s.v == null ? "—" : value(s.v, "%") + " loss"}</span></li>` : null,
+      html`<li class=${"stop " + (s.self ? "ok" : tone(s.v))}><span class="ring"><i></i></span><b>${s.name}</b><small>${s.sub}</small></li>`])}</ol>
+    ${hop ? null : html`<p class="muted">Add <code>hop</code> to SMOKEMON_TARGETS on the node to also measure the first router past the gateway.</p>`}
+  </div>`;
+}
+
 /** The body of the incident dialog. `h` is the node's latest heartbeat, if known. */
 export function incidentView(i, now, h) {
   const last = i.transitions.at(-1);
@@ -136,6 +165,7 @@ export function incidentView(i, now, h) {
     ${i.signal === "wifi.unstable" ? html`<p>Five-minute observation window · 0 = stable · 1 = unstable</p>` : null}
     <div class="verdict"><h4>Check first</h4><p><b>${i.finding}</b> · ${i.step}</p></div>
     ${i.detail ? html`<p class="muted">Last opening · ${exactTime(recorded?.ts)} · ${i.detail}</p>` : null}
+    ${routeTrace(i)}
     ${i.context.length ? [html`<h2>${isPing ? "Same burst at first opening" : "Other checks at first opening"}</h2>`, ...i.context.map(s => {
       if (s.signal.startsWith("wifi.")) {
         const label = new Map([["wifi.swings", "Signal swings"], ["wifi.disconnects", "Disconnects"],
@@ -144,8 +174,9 @@ export function incidentView(i, now, h) {
         return html`<div class="mono">${exactTime(s.ts)} · ${label} · ${value(s.value, unit)}</div>`;
       }
       const target = s.signal === "ping.gateway_loss" || s.signal === "ping.gateway_late" ? "gateway" :
+        s.signal === "ping.hop_loss" || s.signal === "ping.hop_late" ? "ISP edge" :
         s.entity === i.entity ? "same target" : "other target";
-      const kind = s.signal === "ping.late" || s.signal === "ping.gateway_late" ? "late" : "loss";
+      const kind = ["ping.late", "ping.gateway_late", "ping.hop_late"].includes(s.signal) ? "late" : "loss";
       return html`<div class="mono">${exactTime(s.ts)} · ${s.entity} · ${target} · ${value(s.value, "%")} ${kind}</div>`;
     })] : null}
     <h2>Saved measurements${i.unit ? " (" + i.unit + ")" : ""}</h2>

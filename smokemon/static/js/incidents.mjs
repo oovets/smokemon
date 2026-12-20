@@ -99,7 +99,7 @@ export function IncidentsSection({ history, on, table, node, fleet, overview, of
   return html`<section id="v-incidents" class=${on ? "on" : ""}>
     <h2>Open & unconfirmed <span id="node-filter">${clear}</span></h2>
     <div id="selected-node">${!node || !loaded ? null : !n ? "Unknown node" :
-      [html`<div class="frame">${nodeTile(n)}<${ActionForm} target="node" canOperate=${overview?.can_operate} node=${node} onDone=${onDone} /></div>`,
+      [html`<div class="frame">${nodeTile(n)}<${ActionForm} target="node" canOperate=${overview?.can_operate} node=${node} windows=${nodeInfo?.windows || []} onDone=${onDone} /></div>`,
         html`<${NodeDetails} info=${nodeInfo} now=${overview?.until} />`]}</div>
     ${filterBox}${body}
   </section>`;

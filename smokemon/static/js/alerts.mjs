@@ -34,13 +34,15 @@ function Destination({ a }) {
 export function AlertsSection({ on, data, fleet }) {
   let body = null;
   if (on && data) {
-    const maintenance = fleet.filter(n => n.maintenance_until);
+    const windows = data.windows || [];
     body = [
       html`<${Destination} a=${data} />`,
-      html`<h3 class="panel-title">In maintenance</h3>`,
-      maintenance.length ? html`<ul class="tape">${maintenance.map(n => html`<li key=${n.node}>${link("node", n.node)}
-        <span class="muted">until ${clock(n.maintenance_until)}</span><span class="muted">notifications held, incidents still recorded</span></li>`)}</ul>` :
-        html`<p class="muted">No node is in maintenance. Set it from a node's page (operator token required).</p>`,
+      html`<h3 class="panel-title">Maintenance windows</h3>`,
+      windows.length ? html`<ul class="tape">${windows.map(w => html`<li key=${w.id}>
+        ${tag(w.state, w.state === "active" ? "warn" : "")} ${link("node", w.node)}
+        <span>${clock(w.from_ts)} – ${clock(w.until_ts)}</span><span class="muted">${w.note}</span></li>`)}</ul>` :
+        html`<p class="muted">No window is running or scheduled. Plan one from a node's page (operator token required).</p>`,
+      html`<p class="muted">During a window, notifications for that node are held; incidents are still recorded, and one still open when the window ends alerts then.</p>`,
       html`<h3 class="panel-title">Tracked alerts</h3>`,
       data.alerts.length ? html`<div class="scroll"><table>
         <thead><tr><th scope="col" style="width:14%">Since</th><th scope="col" style="width:10%">Severity</th>

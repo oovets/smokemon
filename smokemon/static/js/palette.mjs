@@ -7,6 +7,7 @@ export const SHORTCUTS = [
   ["Ctrl K  /  ⌘K  /  /", "Command palette"],
   ["g o", "Overview"], ["g i", "Incidents"], ["g n", "Sites & nodes"], ["g w", "Wi-Fi"], ["g h", "History"],
   ["g t", "Trends"], ["g d", "Density"], ["g e", "Events"], ["g u", "Hub trust"], ["g a", "Alerts"],
+  ["[  ]", "Overview 15 minutes earlier / later"], ["l", "Overview back to live"],
   ["?", "This sheet"], ["Esc", "Close a dialog"],
 ];
 

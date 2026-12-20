@@ -5,6 +5,7 @@ the configured target name. Keep the individual RTTs local to this call. The
 heartbeat summarizes available cycles and incidents can retain peer context.
 Missing results generate a coverage event on the first affected cycle."""
 
+import collections
 import math
 import statistics
 import subprocess
@@ -18,6 +19,20 @@ CONTEXT_MAX = 4
 
 _path = ping_path.Path(None, None, ())
 _path_since = 0.0
+# The hop past the gateway is measured for comparison only: routers often answer pings to
+# themselves late or not at all, so it never opens incidents of its own. Its runs are kept
+# here (monotonic ts, loss, median RTT) for the heartbeat summary.
+_hop_runs: collections.deque = collections.deque(maxlen=720)
+
+
+def hop_summary(since: float) -> dict:
+    """Heartbeat fields for the hop past the gateway, over runs since the monotonic `since`."""
+    runs = [(loss, rtt) for t, loss, rtt in _hop_runs if t >= since]
+    losses = [loss for loss, _ in runs if loss is not None]
+    rtts = [rtt for _, rtt in runs if rtt is not None]
+    return {"ping_hop": _path.hop,
+            "ping_hop_loss_pct": round(statistics.fmean(losses), 2) if losses else None,
+            "ping_hop_rtt_ms": round(statistics.median(rtts), 2) if rtts else None}
 
 
 def last_path() -> tuple[str | None, str | None]:
@@ -138,9 +153,12 @@ def collect(conn) -> None:
         _path_since = time.monotonic()
         # Neither an outage nor a recovery hold should straddle two paths.
         for target in _path.targets:
+            if target == _path.hop:
+                continue
             for name in ("ping.loss", "ping.loss_run", "ping.rtt_med", "ping.late"):
                 incidents.evaluate(conn, name, target, None, ts)
         _path = path
+        _hop_runs.clear()
     if not path.targets and not path.missing_gateway:
         return
     try:
@@ -149,7 +167,8 @@ def collect(conn) -> None:
         results = {}
         reason = f"fping unavailable ({type(exc).__name__})"
     else:
-        missing = [target for target in path.targets if not results.get(target)]
+        # A silent hop past the gateway is normal for routers, not a coverage gap.
+        missing = [target for target in path.targets if not results.get(target) and target != path.hop]
         reason = (f"no fping result for {len(missing)}/{len(path.targets)} targets "
                   f"({', '.join(missing[:3])})") if missing else None
         if path.missing_gateway:
@@ -158,13 +177,15 @@ def collect(conn) -> None:
     events.edge(conn, bool(reason), "ping:unmeasured", source="ping", severity="warn",
                 event="ping-unmeasured", detail=reason or "", clear_detail="all targets measured")
     # Process the gateway first even when listed last and the registry is close
-    # to capacity. Construct all comparisons before evaluating any one target.
-    targets = sorted(path.targets, key=lambda t: t != gateway)
+    # to capacity, then the hop past it. Construct all comparisons before evaluating any one target.
+    hop = path.hop
+    targets = sorted(path.targets, key=lambda t: (t != gateway, t != hop))
     runs = [(t, _build_run(ts, t, results.get(t, []))[0]) for t in targets]
-    measured = [("ping.gateway_loss" if t == gateway else "ping.loss", t, run["loss_pct"])
+    loss_name = {gateway: "ping.gateway_loss", hop: "ping.hop_loss"}
+    measured = [(loss_name.get(t, "ping.loss"), t, run["loss_pct"])
                 for t, run in runs if run["loss_pct"] is not None][:CONTEXT_MAX + 1]
-    gateway_late = [("ping.gateway_late", t, run["late_pct"])
-                    for t, run in runs if t == gateway and run["late_pct"] is not None]
+    gateway_late = [("ping.gateway_late" if t == gateway else "ping.hop_late", t, run["late_pct"])
+                    for t, run in runs if t in (gateway, hop) and run["late_pct"] is not None]
 
     # Feed the detector off values already computed -- no extra probing. loss is fed as the
     # run aggregate (sent/recv over the whole fping cycle), never a single ping, which would
@@ -173,6 +194,10 @@ def collect(conn) -> None:
     # somewhere else tomorrow must stay the same signal rather than becoming a second one
     # with a cold baseline.
     for target, run in runs:
+        if target == hop:
+            if results.get(target):
+                _hop_runs.append((time.monotonic(), run["loss_pct"], run["rtt_median"]))
+            continue
         loss = run["loss_pct"]
         context = [p for p in measured if p[1] != target or p[1] == gateway][:CONTEXT_MAX]
         # Keep the two outcomes side by side even when one has no incident.

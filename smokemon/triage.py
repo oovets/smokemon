@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 
+MAX_AHEAD_S = 30 * 86400  # how far ahead a maintenance window may be scheduled
+
 
 def install(conn):
     conn.executescript("""
@@ -19,6 +21,28 @@ def install(conn):
     END;
     CREATE INDEX IF NOT EXISTS operator_node ON operator_actions(node,action,id);
     """)
+    _add_window_start(conn)
+
+
+def _add_window_start(conn):
+    """Give maintenance rows a start time so a window can be scheduled ahead (additive).
+
+    Before this column, the newest maintenance row of a node was its whole state: a later row
+    replaced an earlier window, and "0 minutes" ended it. Windows are now independent, so on
+    upgrade every row that a later one replaced is trimmed to end where its successor began.
+    Nothing that was inactive becomes active, and nothing active changes."""
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(operator_actions)")}
+    if "from_ts" in columns:
+        return
+    with conn:
+        conn.execute("ALTER TABLE operator_actions ADD COLUMN from_ts REAL")
+        conn.execute("""
+            UPDATE operator_actions SET until_ts=(
+                SELECT min(b.ts) FROM operator_actions b
+                WHERE b.node=operator_actions.node AND b.action='maintenance' AND b.id>operator_actions.id)
+            WHERE action='maintenance' AND until_ts>(
+                SELECT min(b.ts) FROM operator_actions b
+                WHERE b.node=operator_actions.node AND b.action='maintenance' AND b.id>operator_actions.id)""")
 
 
 def record(conn, payload, now=None):
@@ -33,15 +57,34 @@ def record(conn, payload, now=None):
     if not isinstance(note, str) or len(note) > 2000:
         raise ValueError("use at most 2000 characters")
     note = note.strip()
-    until = None
+    until = start = window = None
     if action == "maintenance":
         minutes = payload.get("minutes")
         if type(minutes) is not int or not 0 <= minutes <= 10080:
             raise ValueError("duration must be 0 to 10080 minutes")
         if not isinstance(node, str) or not conn.execute("SELECT 1 FROM smoke_nodes WHERE node=?", (node,)).fetchone():
             raise ValueError("unknown node")
+        start = payload.get("starts_at")
+        if start is None:
+            start = now
+        elif type(start) not in (int, float) or not now - 300 <= start <= now + MAX_AHEAD_S:
+            raise ValueError("a window can start at most 30 days ahead")
+        start = max(float(start), now)
+        if start > now and not minutes:
+            raise ValueError("a scheduled window needs a duration")
         uid = None
-        until = now + minutes * 60
+        until = start + minutes * 60
+    elif action == "maintenance_cancel":
+        window = payload.get("window")
+        if type(window) is not int:
+            raise ValueError("missing window id")
+        # A cancelled window keeps its row with until_ts at its start, so it no longer matches.
+        row = conn.execute("SELECT node FROM operator_actions WHERE id=? AND action='maintenance' AND until_ts>? "
+                           "AND until_ts>coalesce(from_ts,ts)", (window, now)).fetchone()
+        if not row:
+            raise ValueError("no such upcoming or active window")
+        node, uid = row[0], None
+        note = note or f"cancelled window {window}"
     elif action in ("ack", "unack", "comment", "cause"):
         if not isinstance(uid, str) or not uid:
             raise ValueError("missing incident uid")
@@ -55,16 +98,25 @@ def record(conn, payload, now=None):
         raise ValueError("unknown action")
     with conn:
         if action == "maintenance":
-            # Never revive an earlier window when a newer cancellation expires.
             conn.execute(
                 "DELETE FROM operator_actions WHERE action='maintenance' AND until_ts<=? AND ts<?",
                 (now, now - 7 * 86400),
             )
+            if start <= now:
+                # Starting now replaces whatever window is running: "60 minutes" sets the end, and
+                # "0 minutes" ends maintenance. Scheduled windows ahead are left alone.
+                conn.execute(
+                    "UPDATE operator_actions SET until_ts=? WHERE action='maintenance' AND node=? "
+                    "AND coalesce(from_ts,ts)<=? AND until_ts>?", (now, node, now, now))
+        elif action == "maintenance_cancel":
+            # End it now, or before it starts if it is still ahead; the cancel row below is the record.
+            conn.execute("UPDATE operator_actions SET until_ts=max(coalesce(from_ts,ts),?) WHERE id=?", (now, window))
         conn.execute(
-            "INSERT INTO operator_actions(ts,node,uid,action,note,until_ts) VALUES(?,?,?,?,?,?)",
-            (now, node, uid, action, note, until),
+            "INSERT INTO operator_actions(ts,node,uid,action,note,until_ts,from_ts) VALUES(?,?,?,?,?,?,?)",
+            (now, node, uid, action, note, until, start if action == "maintenance" else None),
         )
-    return {"ok": True, "action": action, "node": node, "uid": uid, "until_ts": until}
+    return {"ok": True, "action": action, "node": node, "uid": uid, "until_ts": until,
+            "from_ts": start if action == "maintenance" else None}
 
 
 def enabled(conn):
@@ -72,16 +124,31 @@ def enabled(conn):
 
 
 def maintenance(conn, now):
+    """node -> end of the maintenance window it is in at `now`. Works for any past `now` too."""
     if not enabled(conn):
         return {}
     return dict(
         conn.execute(
-            "SELECT a.node, a.until_ts FROM operator_actions a WHERE a.action='maintenance' "
-            "AND a.until_ts>? AND a.id=(SELECT max(id) FROM operator_actions b WHERE b.node=a.node "
-            "AND b.action='maintenance')",
-            (now,),
+            "SELECT node, max(until_ts) FROM operator_actions WHERE action='maintenance' "
+            "AND coalesce(from_ts,ts)<=? AND until_ts>? GROUP BY node",
+            (now, now),
         )
     )
+
+
+def windows(conn, now, node=None):
+    """Maintenance windows that are running or still to come, soonest first."""
+    if not enabled(conn):
+        return []
+    sql = ("SELECT id,node,coalesce(from_ts,ts),until_ts,note,ts FROM operator_actions "
+           "WHERE action='maintenance' AND until_ts>? AND until_ts>coalesce(from_ts,ts)")
+    params = [now]
+    if node:
+        sql += " AND node=?"
+        params.append(node)
+    return [dict(id=i, node=n, from_ts=f, until_ts=u, note=text, created_ts=c,
+                 state="active" if f <= now else "scheduled")
+            for i, n, f, u, text, c in conn.execute(sql + " ORDER BY 3,1 LIMIT 200", params)]
 
 
 def notes(conn, uid):

@@ -141,7 +141,11 @@ the keyboard shortcuts (`palette.mjs`), problems and incidents can be copied
 as a link, Markdown or text (`share.mjs`), a node's page adds its inventory and
 governor reductions (`node.mjs`), and the Alerts tab reads `GET /api/alerts`
 (`alerts.mjs`), which reports the notification destination by kind and host
-only, never the full URL.
+only, never the full URL. The overview's replay strip (`replay.mjs`) shows any moment of the
+last day from `GET /api/overview?at=`, and the time is kept in the URL
+(`#overview=<unix seconds>`). Loss incidents show where along the route the loss
+sat at first opening (`routeTrace` in `incident.mjs`), including the ISP edge
+when the node measures the opt-in `hop` target.
 
 For a first investigation, start with `smoke doctor`, then use
 `smoke incidents --scope active` and `smoke incident UID`.

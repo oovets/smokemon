@@ -5,6 +5,7 @@ UNIQUE(node,generation,src_id) + conflict handling in one transaction. Stdlib ht
 import collections
 import hmac
 import json
+import math
 import sys
 import threading
 import time
@@ -173,6 +174,22 @@ def _clamp_hours(qs: dict, default: float = 24.0) -> float:
         hours = default
     hours = max(0.0, min(hours, _MAX_HOURS))
     return next(b for b in _HOUR_BUCKETS if b >= hours)
+
+
+def _past_time(qs: dict) -> float | None:
+    """The `at` query param as a whole-second unix time in the past, or None for "now".
+
+    Garbage, the future and anything within a minute of now all mean "now". Older than the
+    longest history window is clamped to it, so a request cannot ask for a full replay of an
+    arbitrarily old database."""
+    try:
+        at = float(qs.get("at", [""])[0])
+    except (TypeError, ValueError):
+        return None
+    now = time.time()
+    if not math.isfinite(at) or at > now - 60:
+        return None
+    return float(int(max(at, now - _MAX_HOURS * 3600)))
 
 
 def _clamp_int(qs: dict, name: str, default: int, lo: int, hi: int) -> int:
@@ -353,7 +370,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(404, {"error": "No such node"})
                 return self._send(200, data)
             if u.path == "/api/overview":
-                data = _cached("overview",lambda: _ro_call(hubapi.overview), ttl=3)
+                at = _past_time(qs)
+                if at is None:
+                    data = _cached("overview",lambda: _ro_call(hubapi.overview), ttl=3)
+                else:
+                    # A moment in the past: rebuilt from the transition log and heartbeats up to
+                    # `at`. Whole seconds keep the cache keys few; a past view does not change.
+                    data = _cached(f"overview@{at}", lambda: _ro_call(lambda c: hubapi.overview(c, at)), ttl=60)
                 return self._send(200, {**data, "can_operate": bool(config.OPERATOR_TOKEN),
                                         "can_invite": self._invite_origin() is not None})
             if u.path == "/api/trends":
@@ -497,12 +520,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0 < length <= 16384:
                     return self._send(413,{"error":"invalid length"})
                 payload = json.loads(self.rfile.read(length))
+            except (ValueError,TypeError,RecursionError):
+                return self._send(400,{"error":"invalid action, target or note"})
+            try:
                 with _lock:
                     data = triage.record(_conn,payload)
                 with _resp_meta_lock:
                     _resp_cache.clear()
                 return self._send(200,data)
-            except (ValueError,TypeError,RecursionError):
+            except ValueError as e:
+                # triage's own messages are written for the operator ("unknown node", ...).
+                return self._send(400,{"error":str(e) or "invalid action, target or note"})
+            except (TypeError,RecursionError):
                 return self._send(400,{"error":"invalid action, target or note"})
             except Exception as e:
                 core.log(f"operator action failed: {e!r}")

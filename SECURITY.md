@@ -49,6 +49,10 @@ flagging even where the trade-off is documented.
   setcap cap_net_raw+ep on the fping binary, so no sudo and no sudoers rule are needed.
   it is the only privileged binary smokemon relies on.
 
+- with the opt-in `hop` target, the node also runs the system `ping` (one packet, TTL 2) every
+  30 minutes to find the first router past its gateway, and pings that router with the
+  other targets. Leave `hop` out of SMOKEMON_TARGETS to send nothing to routers beyond the LAN.
+
 - subprocess arguments come from env-vars (SMOKEMON_TARGETS). argv lists are passed without
   shell=True, but an operator who sets a malicious env-var already has shell access to the
   box. treat the environment and application checks file as trusted.

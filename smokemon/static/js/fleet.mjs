@@ -59,6 +59,7 @@ export function routerDetails(h) {
 export function pingSettings(h) {
   return [h.ping_iface && "Via " + h.ping_iface,
     h.ping_gateway && "gateway " + h.ping_gateway,
+    h.ping_hop && "ISP edge " + h.ping_hop,
     Number.isFinite(h.ping_late_ms) && "late > " + value(h.ping_late_ms, " ms"),
     Number.isFinite(h.ping_timeout_ms) && "timeout " + value(h.ping_timeout_ms, " ms")].filter(Boolean).join(" · ");
 }
@@ -73,6 +74,7 @@ export function pingSummary(h) {
   };
   const body = [row(h.ping_timeout_ms != null ? "External" : "Ping", h.ping_loss_pct, h.ping_late_pct, h.ping_rtt_ms),
     row("Gateway", h.ping_gateway_loss_pct, h.ping_gateway_late_pct),
+    row("ISP edge", h.ping_hop_loss_pct, null, h.ping_hop_rtt_ms),
     pingSettings(h)].filter(Boolean);
   return body.length ? html`<div class="ping">${body}</div>` : null;
 }
