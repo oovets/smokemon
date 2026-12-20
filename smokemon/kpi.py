@@ -276,6 +276,7 @@ def trends(conn, node, hours=168.0, now=None):
     return {
         "node": node, "since": since, "until": now, "bucket_start": origin, "bucket_s": width, "bucket_count": count,
         "tiers": [dict(bucket_s=span, days=days) for span, days in _TIERS],
+        "incident_retention_days": config.HUB_RETENTION_DAYS,
         "points": points,
         "recurring": [dict(signal=s, entity=e, count=n, last=t) for s, e, n, t in frequent],
     }

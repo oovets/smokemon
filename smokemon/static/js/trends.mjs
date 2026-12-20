@@ -5,6 +5,10 @@ import { clock, dur, exactTime, value } from "./format.mjs";
 import { html, useRef, useState } from "./html.mjs";
 import { link, tag } from "./ui.mjs";
 
+// A 365-day window can start and end on the same calendar date.
+const longDate = new Intl.DateTimeFormat(undefined, {day: "numeric", month: "short", year: "numeric"});
+const calendar = ts => longDate.format(ts * 1000);
+
 function TrendsBody({ data, target, fleet }) {
   const [selected, setSelected] = useState(null);
   const labels = useRef({data: null, ticks: []});
@@ -13,9 +17,10 @@ function TrendsBody({ data, target, fleet }) {
   const buckets = Array.from({length: data.bucket_count}, () => ({}));
   for (const p of data.points) buckets[p.bucket] = p;
   const focus = selected == null ? null : Math.min(selected, buckets.length - 1);
+  const date = data.bucket_s >= 86400 ? calendar : clock;
   if (labels.current.data !== data) {
     const start = data.bucket_start ?? data.since;
-    labels.current = {data, ticks: buckets.map((_, j) => clock(Math.max(data.since, start + j * data.bucket_s)))};
+    labels.current = {data, ticks: buckets.map((_, j) => date(Math.max(data.since, start + j * data.bucket_s)))};
   }
   const stamp = j => labels.current.ticks[j];
   const inspect = e => {
@@ -47,9 +52,13 @@ function TrendsBody({ data, target, fleet }) {
   };
   const h = fleet.find(n => n.node === target)?.heartbeat;
   const summary = h ? pingSummary(h) : null;
-  return html`<div class="frame"><div class="title-row"><b>${clock(data.since)} → ${clock(data.until)}</b>${link("hardware", target, "Hardware")}</div>
+  const reports = data.points.reduce((n, p) => n + p.heartbeats, 0);
+  const days = data.incident_retention_days;
+  const span = data.bucket_s >= 86400 ? (data.bucket_s / 86400 === 1 ? "1 day" : data.bucket_s / 86400 + " days") : dur(data.bucket_s);
+  return html`<div class="frame"><div class="title-row"><b>${date(data.since)} → ${date(data.until)}</b>${link("hardware", target, "Hardware")}</div>
+    ${reports ? html`<p>${reports.toLocaleString()} ${reports === 1 ? "report" : "reports"} · First ${date(data.points[0].first_ts)} · Last ${date(data.points[data.points.length - 1].last_ts)}</p>` : null}
     <p class="muted">Stored resolution · 5 minutes for 7 days, hourly to 90 days, daily to 1 year.
-      Each chart column covers ${dur(data.bucket_s)}. Stripes show missing measurements.</p>
+      Each chart column covers ${span}. Stripes show missing measurements.</p>
     ${summary ? [html`<b>Latest heartbeat · ${exactTime(h.ts)}</b>`, summary,
       html`<p class="muted">Earlier summaries may include gateway checks. New nodes report the gateway separately.</p>`] : null}
     ${data.points.length ? html`<div class="trend-inspector">
@@ -72,9 +81,12 @@ function TrendsBody({ data, target, fleet }) {
     ${group("Monitoring", [chart("heartbeats", "Heartbeats"), chart("db", "Max DB", " MB"), chart("drops", "Dropped signals")])}
     ${!data.points.length ? html`<div class="empty">No heartbeats in this window.</div>` : null}</div>
     <h3 class="panel-title">Most frequent incidents · ${link("history", target, "History")}</h3>
-    <div class="frame">${data.recurring.length ?
-      data.recurring.map(r => html`<p>${tag(r.count + "×")} ${r.signal} ${r.entity} · latest ${clock(r.last)}</p>`) :
-      "No openings in this window."}</div>`;
+    <div class="frame">
+      ${days > 0 && data.until - data.since > days * 86400 ?
+        html`<p class="muted">The hub keeps incident details for ${days} days. Counts include only retained incidents.</p>` : null}
+      ${data.recurring.length ?
+        data.recurring.map(r => html`<p>${tag(r.count + "×")} ${r.signal} ${r.entity} · latest ${date(r.last)}</p>`) :
+        "No recorded openings in this window."}</div>`;
 }
 
 export function TrendsSection({ on, fleet, target, hours, data, onNode, onHours }) {

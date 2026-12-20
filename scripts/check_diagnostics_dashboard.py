@@ -77,6 +77,10 @@ def check(page, base):
         page.locator("#trend-hours").select_option("8760")
         page.wait_for_selector('#trend-body .trend-row span:text("84 °C")')
         assert "-89 dBm" in page.locator("#trend-body").text_content()
+        assert "2 reports" in page.locator("#trend-body").text_content()
+        assert "incident details for 90 days" in page.locator("#trend-body").text_content()
+        dates = page.locator("#trend-body .title-row b").inner_text().split(" → ")
+        assert len(dates) == 2 and dates[0] != dates[1]
         page.locator(".trend-inspector input").press("ArrowLeft")
         page.wait_for_selector("#trend-body .inspect")
         page.locator(".trend-inspector button").click()
@@ -108,6 +112,7 @@ def check(page, base):
 
 def main():
     config.HUB_CACHE_TTL_S = 0
+    config.HUB_RETENTION_DAYS = 90
     config.OPERATOR_TOKEN = "test-only"
     with tempfile.TemporaryDirectory() as td:
         path = td + "/hub.db"
