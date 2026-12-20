@@ -175,6 +175,17 @@ def test_every_read_route_answers(hub_ready):
         assert b"smokemon_node_live" in body
         status, body, hdrs = _get(port, "/")
         assert status == 200 and hdrs["Content-Type"].startswith("text/html")
+        assert "script-src 'self'" in hdrs["Content-Security-Policy"]
+        status, body, hdrs = _get(port, "/static/js/app.mjs")
+        assert status == 200 and hdrs["Content-Type"].startswith("text/javascript")
+        assert hdrs["X-Content-Type-Options"] == "nosniff" and b"import" in body
+        status, _, hdrs = _get(port, "/static/dashboard.css")
+        assert status == 200 and hdrs["Content-Type"].startswith("text/css")
+        for blocked in ("/static/install-node.sh", "/static/node.service", "/static/../hub.py",
+                        "/static/js/%2e%2e/%2e%2e/hub.py", "/static/js/missing.mjs", "/static/vendor/VERSIONS"):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                _get(port, blocked)
+            assert refused.value.code == 404, blocked
         status, body, _ = _get(port, "/health")
         assert status == 200 and json.loads(body)["ok"] is True
     finally:

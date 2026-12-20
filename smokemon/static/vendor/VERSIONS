@@ -1,0 +1,7 @@
+preact 10.29.1 (MIT)  https://www.npmjs.com/package/preact
+htm 3.1.1 (Apache-2.0)  https://www.npmjs.com/package/htm
+Copied by scripts/vendor-preact.sh. Do not edit by hand.
+
+df98ccd8022054fee12b7620bf644e07baf0e64b67ac5b2479939e9f7358f698  preact.mjs
+f379b4e9386a771e73f3c26b36cf23f12bd2e1c82bd77829e17ecba797c5f7cc  hooks.mjs
+ab33dd3f38059b9be4d5f5350128eefb2356639c4e0bbe9d9e8b3ba75847e9e4  htm.mjs

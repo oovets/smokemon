@@ -49,11 +49,12 @@ Changelog = "https://github.com/oovets/smokemon/blob/main/CHANGELOG.md"
 [tool.setuptools.packages.find]
 include = ["smokemon*"]
 
-# The dashboard is a static asset read from disk at request time, not a string constant in
-# hubapi.py. Without this it is left out of the wheel and an installed hub serves the
-# "dashboard.html is missing" fallback instead of the dashboard.
+# The dashboard is static assets read at request time: dashboard.html, its stylesheet, the
+# ES modules in static/js and the vendored Preact + htm in static/vendor. Without these the
+# wheel leaves them out and an installed hub serves a blank or "missing" page. Subdirectories
+# are not covered by "static/*", so each is listed.
 [tool.setuptools.package-data]
-smokemon = ["static/*"]
+smokemon = ["static/*", "static/js/*", "static/vendor/*"]
 
 [tool.ruff]
 line-length = 120

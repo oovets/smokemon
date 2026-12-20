@@ -18,6 +18,7 @@ Split out from hub.py so it can be unit-tested without a socket.
 from __future__ import annotations
 
 import html
+import re
 import time
 
 from . import analyze, config, current, query, triage
@@ -529,6 +530,35 @@ def dashboard_html() -> str:
     except (OSError, ModuleNotFoundError, AttributeError):
         return ("<!doctype html><meta charset=utf-8><title>smokemon</title>"
                 "<p>dashboard.html is missing from this install.")
+
+
+# The page loads its own script and styles from /static/ and talks only to this hub, so nothing
+# inline and nothing third-party is ever needed. Framing is left to X-Frame-Options, which the
+# hub sets only when web invites are enabled, so this header does not change who may embed it.
+DASHBOARD_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                 "connect-src 'self'; base-uri 'none'; form-action 'self'")
+
+_STATIC_TYPES = {".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+# Lower-case path segments that start with a letter or digit, ending in a served extension.
+# No segment can be "." or "..", and percent-escapes never match, so a request cannot leave
+# smokemon/static/ or reach its other files (the node installer and unit file).
+_STATIC_NAME = re.compile(r"(?:[a-z0-9][a-z0-9_-]*/){0,3}[a-z0-9][a-z0-9_.-]*\.(?:mjs|css)")
+
+
+def static_asset(name: str) -> tuple[bytes, str] | None:
+    """Bytes and content type of a dashboard module or stylesheet under smokemon/static/.
+
+    `name` is the request path after /static/. Read through importlib.resources, like
+    dashboard_html(), so it works from the zipapp too. None for anything that is not a
+    .mjs or .css file inside static/."""
+    if not _STATIC_NAME.fullmatch(name):
+        return None
+    try:
+        from importlib import resources
+        data = resources.files("smokemon").joinpath("static", *name.split("/")).read_bytes()
+    except (OSError, KeyError, ModuleNotFoundError, AttributeError):
+        return None
+    return data, _STATIC_TYPES[name[name.rindex("."):]]
 
 
 def esc(v) -> str:

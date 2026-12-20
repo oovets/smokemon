@@ -316,7 +316,15 @@ class Handler(BaseHTTPRequestHandler):
                                ttl=10.0)
                 return self._send_text(200, text, "text/plain; version=0.0.4; charset=utf-8")
             if u.path == "/":
-                return self._send_text(200, hubapi.dashboard_html(), "text/html; charset=utf-8")
+                return self._write(200, hubapi.dashboard_html().encode(), "text/html; charset=utf-8",
+                                   extra={"Content-Security-Policy": hubapi.DASHBOARD_CSP}, no_store=True)
+            if u.path.startswith("/static/"):
+                # The dashboard's modules and stylesheet. hubapi.static_asset() allows only .mjs
+                # and .css names inside smokemon/static/, so nothing else there is reachable.
+                asset = hubapi.static_asset(u.path[len("/static/"):])
+                if asset is None:
+                    return self._send(404, {"error": "not found"})
+                return self._send_bytes(200, asset[0], asset[1], {"X-Content-Type-Options": "nosniff"})
             if u.path in ("/favicon.svg", "/favicon.ico"):  # tab icon = the header sparkline; no more 404
                 return self._send_bytes(200, hubapi.FAVICON_SVG, "image/svg+xml")
             if u.path == "/health":

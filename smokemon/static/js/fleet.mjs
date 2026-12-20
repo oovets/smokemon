@@ -1,0 +1,102 @@
+// @ts-check
+// Node cards: the Sites & nodes tab, and the node header on a filtered incident list.
+import { bySite, clock, dur, value } from "./format.mjs";
+import { html } from "./html.mjs";
+import { joined, link, tag } from "./ui.mjs";
+
+/** Why a node's view of the world may be incomplete, as one line of text ("" when it isn't). */
+export function coverage(n) {
+  const issues = [];
+  if (!n.heartbeat) issues.push("No heartbeat received");
+  else if (n.liveness !== "live") issues.push("Last heartbeat " + dur(n.age_s) + " ago");
+  if (n.dropped) issues.push(n.dropped + " dropped signals");
+  if (n.faults.length) issues.push("Probe errors · " + n.faults.join(", "));
+  if (n.heartbeat?.signals === 0) issues.push("No active signals");
+  if (n.unknown_incidents) issues.push(n.unknown_incidents + " unconfirmed");
+  return issues.join(" · ");
+}
+
+/** Router heartbeat details (OpenWrt and friends), or null when the node is not a router. */
+export function routerDetails(h) {
+  if (!h.router_json) return null;
+  let r;
+  try { r = JSON.parse(h.router_json); } catch { return null; }
+  if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+
+  const text = s => typeof s === "string" ? s.trim() : "";
+  const metric = (label, v, unit = "") => Number.isFinite(v) ? label + value(v, unit) : "";
+  const line = (...fields) => {
+    const body = joined(fields, " · ");
+    return body.length ? html`<div class="m">${body}</div>` : null;
+  };
+  const rate = (label, bps) => {
+    if (!Number.isFinite(bps) || bps < 0) return "";
+    if (bps >= 1e6) return label + value(bps / 1e6, " Mb/s");
+    if (bps >= 1e3) return label + value(bps / 1e3, " kb/s");
+    return label + value(bps, " b/s");
+  };
+  const port = (name, up, rx, tx) => {
+    const rates = [rate("RX ", rx), rate("TX ", tx)].filter(Boolean);
+    if (typeof up !== "boolean" && !rates.length) return null;
+    return line(up === false ? tag(name + " down", "err") : name + (up === true ? " up" : ""), ...rates);
+  };
+  const clients = metric("Wi-Fi ", r.wifi_clients, r.wifi_clients === 1 ? " client" : " clients");
+  const dns = r.dns_ok === true ? "DNS OK" : r.dns_ok === false ? tag("DNS failed", "err") : "";
+  const connections = metric("Conntrack ", r.conntrack_count);
+  const details = [
+    line(text(r.model), text(r.os_release)),
+    port("WAN", r.wan_up, r.wan_rx_bps, r.wan_tx_bps),
+    port("LAN", r.lan_up, r.lan_rx_bps, r.lan_tx_bps),
+    line(clients, metric("Mean RSSI ", r.wifi_rssi_dbm, " dBm")),
+    line(dns, connections && connections + metric(" / ", r.conntrack_max)),
+    line(metric("Wi-Fi radio ", r.radio_temp_c, "°C")),
+  ].filter(Boolean);
+  if (!details.length) return null;
+  return [...details, line(metric("CPU ", h.cpu_pct, "%"), metric("RAM ", h.mem_used_pct, "%"))];
+}
+
+/** How ping probes were configured, as text: "Via eth0 · gateway 192.168.1.1 · late > 50 ms". */
+export function pingSettings(h) {
+  return [h.ping_iface && "Via " + h.ping_iface,
+    h.ping_gateway && "gateway " + h.ping_gateway,
+    Number.isFinite(h.ping_late_ms) && "late > " + value(h.ping_late_ms, " ms"),
+    Number.isFinite(h.ping_timeout_ms) && "timeout " + value(h.ping_timeout_ms, " ms")].filter(Boolean).join(" · ");
+}
+
+/** The latest heartbeat's ping figures, or null when it carries none. */
+export function pingSummary(h) {
+  const row = (title, loss, late, rtt) => {
+    const fields = [Number.isFinite(loss) && value(loss, "%") + " lost",
+      Number.isFinite(late) && value(late, "%") + " late",
+      Number.isFinite(rtt) && value(rtt, " ms") + " RTT"].filter(Boolean);
+    return fields.length ? html`<div><b>${title}</b> ${fields.join(" · ")}</div>` : null;
+  };
+  const body = [row(h.ping_timeout_ms != null ? "External" : "Ping", h.ping_loss_pct, h.ping_late_pct, h.ping_rtt_ms),
+    row("Gateway", h.ping_gateway_loss_pct, h.ping_gateway_late_pct),
+    pingSettings(h)].filter(Boolean);
+  return body.length ? html`<div class="ping">${body}</div>` : null;
+}
+
+/** One node's card. */
+export function nodeTile(n) {
+  const h = n.heartbeat || {};
+  const tone = n.state === "ok" ? "ok" : n.state === "critical" ? "err" : n.liveness === "live" ? "warn" : "unknown";
+  return html`<article class=${"node s-" + n.state}>
+    <div class="n"><span>${link("node", n.node)}</span>${tag(n.state === "dead" ? "silent" : n.state, tone)}</div>
+    <div class="m">Last heartbeat ${clock(h.ts)} · ${n.open_incidents} open</div>
+    ${routerDetails(h) || html`<div class="m">Disk ${value(h.disk_used_pct, "%")} · Temp ${value(h.temp_c, "°C")} · DB ${value(h.db_mb, " MB")}</div>`}
+    ${pingSummary(h)}
+    <div class="warn">${coverage(n)}</div>
+    ${n.maintenance_until ? tag("Maintenance until " + clock(n.maintenance_until), "warn") : null}
+    <div class="actions">${link("node", n.node, "Incidents")} ${link("trend", n.node, "Trends")} ${link("history", n.node, "History")}</div>
+  </article>`;
+}
+
+/** Sites & nodes tab body. */
+export function FleetView({ fleet }) {
+  const sites = bySite(fleet);
+  if (!sites.length) return "Waiting for the first heartbeat.";
+  return sites.map(([site, nodes]) => html`
+    <h3 class="site">${site || "Unassigned"} ${tag(nodes.length)}</h3>
+    <div class="fleet">${nodes.map(nodeTile)}</div>`);
+}

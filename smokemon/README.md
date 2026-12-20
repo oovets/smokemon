@@ -105,13 +105,26 @@ or running an offline compaction.
 | Module | Responsibility |
 | --- | --- |
 | `hub.py` | HTTP routing, ingest, operator writes, cache and background workers. GETs use a separate read-only SQLite connection. |
-| `hubapi.py` | Fleet snapshots, incident lists and evidence, overview, trends, inventory, logs, health and Prometheus metrics. Serves the UI from `static/dashboard.html`. |
+| `hubapi.py` | Fleet snapshots, incident lists and evidence, overview, trends, inventory, logs, health and Prometheus metrics. Serves the UI shell `static/dashboard.html` and its modules from `static/`. |
 | `query.py`, `analyze.py` | Reconstruct incidents, load evidence, rank severity and group related occurrences for investigation. |
 | `triage.py` | Record acknowledgements, comments, causes and maintenance on the hub via the token-protected `POST /api/actions`. Operator changes leave the node log intact. |
 | `alerts.py`, `notify.py` | Track open incidents, lost contact and incomplete coverage. Apply mute and maintenance rules, group notifications, track delivery and send webhooks. |
 | `cli.py`, `report.py` | Dispatch `smoke` and render fleet, incident, status and digest views. `fleet`, `incidents` and `incident` support `--hub-url`. |
 | `doctor.py` | Check local freshness, coverage and delivery, optionally comparing the hub's latest observation. |
 | `footprint.py`, `storage.py` | Estimate collection volume, inspect database capacity and provide explicit maintenance operations. |
+
+### Dashboard
+
+The browser UI has no build step. `static/dashboard.html` is a shell that loads
+`static/dashboard.css` and the ES modules in `static/js/` (entry point
+`app.mjs`), served by the hub under `/static/`. Rendering uses Preact and htm,
+vendored unmodified in `static/vendor/` by `scripts/vendor-preact.sh`; nothing
+is installed at runtime. One module per tab (`overview.mjs`, `incidents.mjs`,
+`trends.mjs` and so on); `incident.mjs` and `fleet.mjs` hold pure render
+functions that tests run under Node (`tests/dashboard_js.py`). The page is sent
+with a Content-Security-Policy that allows only same-origin scripts and styles,
+so `dashboard.html` must not contain inline `<script>`, `<style>` or `style=`.
+Styles that modules set on elements go through the DOM and are allowed.
 
 For a first investigation, start with `smoke doctor`, then use
 `smoke incidents --scope active` and `smoke incident UID`.

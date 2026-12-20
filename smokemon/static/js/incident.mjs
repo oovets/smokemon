@@ -1,0 +1,142 @@
+// @ts-check
+// One incident: the timing arithmetic, the saved-measurement plot and the detail body.
+// incidentView() is a pure function of its arguments so it can be rendered under Node in tests.
+import { pingSettings, pingSummary } from "./fleet.mjs";
+import { clock, elapsed, exactTime, num, value } from "./format.mjs";
+import { html } from "./html.mjs";
+import { field, link, tag } from "./ui.mjs";
+
+/** State label for a table row or the detail header, plus "ack" when acknowledged. */
+export function stateTag(i) {
+  const label = i.state === "unknown" ? i.unknown_reason : i.state === "closed" ? "resolved" : "ongoing";
+  return [tag(label, i.state === "unknown" ? "unknown" : i.state === "closed" ? "ok" : "err"),
+    i.acknowledged ? [" ", tag("ack", "ack")] : null];
+}
+
+/** Confirmed alarm episodes of one incident and the time spent in them. */
+export function alarmPeriods(i, now) {
+  // A uid can cover several confirmed episodes. Never add time between close and reopen.
+  const ranges = [];
+  let start = null, complete = i.transitions[0]?.transition === "open", reopens = 0;
+  for (const t of i.transitions) {
+    if (t.transition === "open" || t.transition === "reopen") {
+      if (start != null) complete = false;
+      start = t.ts;
+      if (t.transition === "reopen") reopens++;
+    } else if (["close", "stale", "expired"].includes(t.transition)) {
+      if (start != null && t.ts >= start) ranges.push([start, t.ts]);
+      else complete = false;
+      start = null;
+    }
+  }
+  if (start != null) {
+    if (i.state === "ongoing" && now >= start) ranges.push([start, now]);
+    else complete = false;
+  }
+  const active = complete ? ranges.reduce((sum, [a, b]) => sum + (b - a), 0) : null;
+  const span = (i.ended_ts ?? (i.state === "ongoing" ? now : NaN)) - i.opened_ts;
+  return {ranges, active, span, reopens};
+}
+
+/** Saved measurements in time order, including the values recorded on transitions. */
+export function readings(i) {
+  // Persistent and expired checks carry the running extreme, not a fresh measurement.
+  const points = new Map();
+  for (const p of i.samples) {
+    if (Number.isFinite(p.value)) points.set(p.ts, p);
+  }
+  for (const t of i.transitions) {
+    if (["open", "reopen", "close", "update"].includes(t.transition) && Number.isFinite(t.value)) {
+      points.set(t.ts, {...t, phase: t.transition === "close" ? "post" : "during"});
+    }
+  }
+  return [...points.values()].sort((a, b) => a.ts - b.ts);
+}
+
+/** The saved-measurement plot with alarm periods shaded, its legend and a caption. */
+export function plot(i, points, periods) {
+  const values = [i.threshold, i.baseline, ...points.map(p => p.value)].filter(Number.isFinite);
+  const pct = i.unit === "%" && values.every(v => v >= 0 && v <= 100);
+  const lo = pct || !values.length ? 0 : Math.min(...values);
+  let hi = Math.max(...values, lo);
+  if (pct) hi = Math.max(5, Math.ceil(hi / 5) * 5);
+  if (hi === lo) hi++;
+  const times = [...points, ...i.transitions].map(p => p.ts);
+  const t0 = Math.min(...times, i.opened_ts);
+  const t1 = Math.max(...times, periods.ranges.at(-1)?.[1] ?? t0);
+  const x = t => (t0 === t1 ? 50 : 100 * (t - t0) / (t1 - t0)) + "%";
+  const y = v => 136 - (v - lo) / (hi - lo) * 124;
+  const stamp = t => new Date(t * 1000).toLocaleTimeString(undefined,
+    {hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
+  const ticks = t0 === t1 ? [.5] : t1 - t0 > 86400 ? [0, .5, 1] : [0, .25, .5, .75, 1];
+  const colours = {pre: "#a1b3c8", during: "#ff8177", post: "#6dd9ae"};
+  const guide = (v, colour, dash) => Number.isFinite(v) ?
+    html`<line x1="0" x2="100%" y1=${y(v)} y2=${y(v)} stroke=${colour} stroke-dasharray=${dash} />` : null;
+  const dayChange = new Date(t0 * 1000).toDateString() !== new Date(t1 * 1000).toDateString();
+  return html`<div class="plot">
+    <svg id="win" role="img" aria-label="Retained measurements at local times with shaded alarm periods">
+      ${periods.ranges.map(([a, b]) => html`<rect x=${x(a)} y="7" width=${(t0 === t1 ? 0 : 100 * (b - a) / (t1 - t0)) + "%"} height="134" fill="#ff8177" fill-opacity=".12"><title>Alarm open · ${exactTime(a)} – ${exactTime(b)} · ${elapsed(b - a)}</title></rect>`)}
+      ${[hi, (hi + lo) / 2, lo].map(v => html`<line x2="100%" y1=${y(v)} y2=${y(v)} stroke="#304156" /><text x="-8" y=${y(v) + 4} text-anchor="end">${num(v)}</text>`)}
+      ${ticks.map(f => {
+        const ts = t0 + (t1 - t0) * f;
+        const label = t1 - t0 > 86400 ? clock(ts) : stamp(ts);
+        const minor = f === .25 || f === .75 || (f === .5 && t1 - t0 > 86400);
+        return html`<text class=${minor ? "minor" : ""} x=${x(ts)} y="162" text-anchor=${f === 0 ? "start" : f === 1 ? "end" : "middle"}>${label}</text>`;
+      })}
+      ${guide(i.baseline, "#a1b3c8", "2 4")}${guide(i.threshold, "#edb75a", "5 4")}
+      ${points.map(p => html`<circle cx=${x(p.ts)} cy=${y(p.value)} r=${p.transition ? 4.7 : 3.4} fill=${colours[p.phase] || "#a1b3c8"}><title>${exactTime(p.ts)} · ${value(p.value, i.unit)} · ${p.transition || p.phase}</title></circle>`)}
+    </svg></div>
+    <div class="legend">
+      <span><i style="background:#a1b3c8"></i>Before</span><span><i style="background:#ff8177"></i>During</span>
+      <span><i style="background:#6dd9ae"></i>Recovery</span><span><i style="background:#64373a;height:9px"></i>Alarm open</span>
+      ${i.threshold != null ? html`<span><i style="height:0;border-top:1px dashed #edb75a"></i>Trigger</span>` : null}
+      ${i.baseline != null ? html`<span><i style="height:0;border-top:1px dotted #a1b3c8"></i>Baseline</span>` : null}</div>
+    <p class="muted">${dayChange ? exactTime(t0) + " – " + exactTime(t1) + " · " : ""}${points.length ?
+      "Dots show saved readings only. Gaps have no saved readings." : "No readings were retained for this incident."}</p>`;
+}
+
+/** The body of the incident dialog. `h` is the node's latest heartbeat, if known. */
+export function incidentView(i, now, h) {
+  const last = i.transitions.at(-1);
+  const periods = alarmPeriods(i, now);
+  const points = readings(i), latest = points.at(-1);
+  const isPing = i.signal.startsWith("ping.");
+  const settings = isPing ? pingSettings(i) : "";
+  const summary = isPing && h ? pingSummary(h) : null;
+  const recorded = i.transitions.filter(t => ["open", "reopen"].includes(t.transition)).at(-1);
+  const settingsText = settings || "Ping settings were not recorded for this opening.";
+  const changes = i.transitions.slice().reverse().map(t => {
+    const v = ["open", "reopen", "close", "update"].includes(t.transition) ? t.value : null;
+    const path = isPing ? pingSettings(t) : "";
+    return html`<p><time>${exactTime(t.ts)}</time><b>${t.transition}</b>${v != null ? " · " + value(v, i.unit) : ""} ${t.detail ? html`<span class="muted">${t.detail}</span>` : null}${path ? html`<br /><span class="muted">${path}</span>` : null}</p>`;
+  });
+  const explain = i.signal === "ping.late" ? "Late replies arrived after the late threshold but before timeout." :
+    i.signal.startsWith("ping.loss") ? "Loss is the share of probes without a reply by the timeout in one burst." : "";
+  return html`<div class="flex">${stateTag(i)} ${tag(i.severity)} ${i.site} ${link("node", i.node)} ${link("trend", i.node, "Trends")}</div>
+    <h3>${i.signal} ${i.entity}</h3>
+    <div class="mono muted">${link("incident", i.uid)} · Checked ${exactTime(now)}</div>
+    <div class="kv">
+      <div class="reading"><span>Last recorded</span>${value(latest?.value, i.unit)}<small>${exactTime(latest?.ts)}</small></div>
+      <div><span>Worst overall</span>${value(i.worst_value, i.unit)}</div>
+      <div><span>Trigger</span>${value(i.threshold, i.unit)}</div>
+      <div><span>Baseline</span>${value(i.baseline, i.unit)}</div>
+      ${field("Time open", elapsed(periods.active))}${field("Full span", elapsed(periods.span))}
+      ${field("Reopens", periods.reopens)}${field("First opened", exactTime(i.opened_ts))}
+      ${field("Last change", exactTime(last.ts))}
+    </div>
+    ${periods.reopens ? html`<p class="muted">Time open excludes closed intervals. The full span includes them.</p>` : null}
+    ${isPing ? html`<p>${explain} <span class="muted">At last opening · ${settingsText}</span></p>` : null}
+    <p><b>${i.finding}</b> · ${i.step}</p>
+    ${i.detail ? html`<p class="muted">Last opening · ${exactTime(recorded?.ts)} · ${i.detail}</p>` : null}
+    ${i.context.length ? [html`<h2>${isPing ? "Same burst at first opening" : "Other checks at first opening"}</h2>`, ...i.context.map(s => {
+      const target = s.signal === "ping.gateway_loss" || s.signal === "ping.gateway_late" ? "gateway" :
+        s.entity === i.entity ? "same target" : "other target";
+      const kind = s.signal === "ping.late" || s.signal === "ping.gateway_late" ? "late" : "loss";
+      return html`<div class="mono">${exactTime(s.ts)} · ${s.entity} · ${target} · ${value(s.value, "%")} ${kind}</div>`;
+    })] : null}
+    <h2>Saved measurements${i.unit ? " (" + i.unit + ")" : ""}</h2>
+    ${plot(i, points, periods)}
+    <h2>Alarm history · local time</h2><div class="changes" tabindex="0">${changes}</div>
+    ${summary ? [html`<h2>Node summary · ${exactTime(h.ts)}</h2>`, summary,
+      html`<p class="muted">The latest heartbeat summarizes ping checks across the reporting interval.</p>`] : null}`;
+}
