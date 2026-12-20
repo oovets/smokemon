@@ -331,6 +331,8 @@ UPDATE_LEGACY = frozenset(_list("SMOKEMON_UPDATE_LEGACY", ""))  # node=address f
 OPERATOR_TOKEN = os.environ.get("SMOKEMON_OPERATOR_TOKEN", "")
 # Separate opt-in for devices allowed to create and replace the dashboard credential.
 OPERATOR_ADMINS = frozenset(_list("SMOKEMON_OPERATOR_ADMINS", ""))
+# Only explicitly selected operator administrators may act without a bearer token.
+OPERATOR_DIRECT = frozenset(_list("SMOKEMON_OPERATOR_DIRECT", ""))
 
 # Retention / pruning of the node DB (run `python -m smokemon.prune`, e.g. from a daily timer).
 # Rows older than RETENTION_DAYS are deleted, but only once they have been shipped (id <=

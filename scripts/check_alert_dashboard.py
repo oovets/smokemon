@@ -72,19 +72,43 @@ def check(page, base, recipient):
     mobile()
     page.locator("button[data-v=alerts]").click()
     click("+ Add rule")
+    preset = form.locator("#rule-preset")
+    preset.select_option("weak")
+    assert form.locator("input[name=name]").input_value() == "Weak Wi-Fi"
+    assert form.locator("select[name=kind]").input_value() == "wifi.rssi"
+    assert form.locator("input[name=value]").input_value() == "-80"
+    assert form.locator("input[name=targets]").is_checked()
+    form.locator("select[name=site]").select_option("North")
+    form.locator("select[name=node]").select_option("pi-a")
+    preset.select_option("outage")
+    assert form.locator("select[name=node]").input_value() == ""
+    assert form.locator("select[name=min_nodes]").input_value() == "2"
     form.locator("input[name=name]").fill("Store network")
-    form.locator("input[name=site]").fill("North")
+    preset.select_option("loss")
+    assert form.locator("input[name=name]").input_value() == "Store network"
+    assert form.locator("select[name=minutes]").input_value() == "5"
+    assert form.locator("select[name=site]").input_value() == "North"
+    mobile()
+    form.locator(".rule-advanced summary").click()
+    form.locator("select[name=label]").select_option("wan")
+    form.locator("select[name=kind]").select_option(label="Custom pattern…")
     form.locator("input[name=kind]").fill("ping.*")
-    form.locator("input[name=minutes]").fill("5")
-    form.locator("input[name=min_nodes]").fill("2")
+    assert form.locator("select[name=label]").input_value() == ""
+    form.locator("select[name=min_nodes]").select_option("2")
     form.locator("select[name=comparison]").select_option(">")
     form.locator("input[name=value]").fill("15")
-    form.locator("input[name=targets]").check()
+    form.locator("select[name=schedule]").select_option("business")
+    assert form.locator("select[name=timezone]").input_value()
+    form.locator("select[name=schedule]").select_option("custom")
+    assert form.locator("input[name=days]:checked").count() == 5
+    assert form.locator("input[name=start]").input_value() == "09:00"
+    form.locator("select[name=schedule]").select_option("always")
+    form.locator("select[name=schedule]").select_option("custom")
     assert form.locator("input[name=days]:checked").count() == 7
     assert form.locator("select[name=min_severity]").input_value() == "2"
     assert form.locator("input[name=enabled]").is_checked()
     page.evaluate("window.refresh()")
-    assert form.locator("input[name=site]").input_value() == "North"
+    assert form.locator("select[name=site]").input_value() == "North"
     authorize("Preview 7 days")
     page.wait_for_selector(".rule-preview tbody tr")
     assert page.locator(".rule-preview tbody tr").count() == 2
@@ -100,6 +124,9 @@ def check(page, base, recipient):
     mobile()
     click("Edit")
     assert form.locator("select[name=comparison]").input_value() == ">"
+    assert form.locator("[name=kind]").input_value() == "ping.*"
+    assert form.locator("select[name=min_nodes]").input_value() == "2"
+    assert form.locator("input[name=value]").input_value() == "15"
     assert form.locator("input[name=targets]").is_checked()
     click("Cancel")
     click("Delete")

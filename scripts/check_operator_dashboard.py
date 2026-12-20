@@ -154,12 +154,13 @@ def check(browser, base):
     context.close()
 
 
-def main():
+def run_loopback(check_dashboard):
     with tempfile.TemporaryDirectory() as td, ThreadingHTTPServer(("127.0.0.1", 0), hub.Handler) as server:
         # A .test name mapped to loopback exercises the private HTTP path without a secure-context exemption.
         config.PUBLIC_URL = f"http://hub.test:{server.server_port}"
         config.WEB_INVITE_ORIGINS = {config.PUBLIC_URL}
         config.OPERATOR_ADMINS = {"127.0.0.1"}
+        config.OPERATOR_DIRECT = set()
         config.OPERATOR_TOKEN = ""
         config.NOTIFY_URL = ""
         config.HUB_DB = str(Path(td) / "hub.db")
@@ -173,14 +174,14 @@ def main():
             with sync_playwright() as pw:
                 args = ["--no-proxy-server", "--host-resolver-rules=MAP hub.test 127.0.0.1, MAP * ~NOTFOUND"]
                 chrome = pw.chromium.launch(channel="chrome", headless=True, args=args)
-                check(chrome, config.PUBLIC_URL)
+                check_dashboard(chrome, config.PUBLIC_URL)
                 chrome.close()
         finally:
             server.shutdown()
             hub._ro_conn.close()
             hub._conn.close()
-    print("Operator dashboard check passed")
 
 
 if __name__ == "__main__":
-    main()
+    run_loopback(check)
+    print("Operator dashboard check passed")

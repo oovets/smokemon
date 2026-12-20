@@ -350,9 +350,30 @@ class Handler(BaseHTTPRequestHandler):
     def _operator_origin(self):
         if (not self._direct_admin(config.OPERATOR_ADMINS)
                 or not enroll.allowed_address(self.client_address[0])
-                or not enroll.allowed_address(self.connection.getsockname()[0])):
+                or not enroll.allowed_address(self.connection.getsockname()[0])
+                or "Via" in self.headers
+                or any(k.lower().startswith("x-forwarded-") for k in self.headers)):
             return None
         return self._dashboard_origin()
+
+    def _operator_status(self, conn):
+        device = self._operator_origin() is not None
+        direct = device and self.client_address[0] in config.OPERATOR_DIRECT
+        return operators.status(conn, device, direct)
+
+    def _authorize_operator(self, conn):
+        # A browser must explicitly request device access. Never fall back to it
+        # for a missing or rejected bearer credential on an ordinary API request.
+        if "X-Smokemon-Action" not in self.headers:
+            return operators.authorize(conn, self.headers)
+        origin = self._operator_origin()
+        if (not origin or self.client_address[0] not in config.OPERATOR_DIRECT
+                or self.path not in ("/api/actions", "/api/integrations", "/api/alert-rules")
+                or self.headers.get_all("Origin") != [origin]
+                or self.headers.get_all("X-Smokemon-Action") != ["operator"]
+                or self.headers.get_all("Sec-Fetch-Site", ["same-origin"]) != ["same-origin"]
+                or "Authorization" in self.headers):
+            raise operators.Denied(403, "Use the dashboard on an authorized device.")
 
     def _do_get(self) -> None:
         """Read-only S2/S3 surfaces. Reads go through a dedicated read-only connection under
@@ -426,8 +447,7 @@ class Handler(BaseHTTPRequestHandler):
                     # `at`. Whole seconds keep the cache keys few; a past view does not change.
                     data = _cached(f"overview@{at}", lambda: _ro_call(lambda c: hubapi.overview(c, at, replay=True)), ttl=60)
                 # Permissions belong to this client, never to the shared cached snapshot.
-                device = self._operator_origin() is not None
-                reply = {**data, **_ro_call(lambda c: operators.status(c, device)),
+                reply = {**data, **_ro_call(self._operator_status),
                          "can_invite": self._invite_origin() is not None,
                          "can_edit_sites": at is None and self._update_origin() is not None}
                 return self._send_bytes(200, json.dumps(reply).encode(), "application/json")
@@ -478,8 +498,7 @@ class Handler(BaseHTTPRequestHandler):
                 with _read_lock:
                     return self._send(200, hubapi.inventory(_ro_conn))
             if u.path == "/api/integrations":
-                device = self._operator_origin() is not None
-                data = _ro_call(lambda c: {**integrations.view(c), **operators.status(c, device)})
+                data = _ro_call(lambda c: {**integrations.view(c), **self._operator_status(c)})
                 return self._write(200, json.dumps(data).encode(), "application/json", no_store=True)
             if u.path == "/api/alerts":
                 data = _cached("alerts", lambda: _ro_call(hubapi.alerts_view), ttl=10.0)
@@ -656,14 +675,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _manage_notifications(self, rules):
         global _settings_epoch
-        if (self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers
-                or len(self.headers.get_all("Content-Length", [])) != 1):
-            return self._send(400, {"error": "Expected a JSON request."})
         try:
-            length = int(self.headers["Content-Length"])
-            if not 0 < length <= 16384:
+            try:
+                data = self._dashboard_json(16384)
+            except OverflowError:
                 return self._send(413, {"error": "Invalid request length."})
-            data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise routing.Invalid("Expected a JSON object.")
             if rules and data.get("action") == "preview":
@@ -687,7 +703,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     target_id = routing.integer(data.get("id"), 0, 2**63 - 1)
                     with _lock:
-                        operators.authorize(_conn, self.headers)
+                        self._authorize_operator(_conn)
                         target = integrations.directory(_conn).get(target_id)
                         if target is None:
                             raise routing.Invalid("Unknown integration.")
@@ -701,7 +717,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 change = integrations.change_rule if rules else integrations.change_target
                 with _lock:
-                    operators.authorize(_conn, self.headers)
+                    self._authorize_operator(_conn)
                     saved_id = change(_conn, data)
                     _settings_epoch += 1
                 reply = {"ok": True, "id": saved_id}
@@ -724,7 +740,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._operator_token()
         if self.path in ("/api/integrations", "/api/alert-rules") or u.path == "/api/actions":
             try:
-                _ro_call(lambda c: operators.authorize(c, self.headers))
+                _ro_call(self._authorize_operator)
             except operators.Denied as e:
                 return self._send(e.status, {"error": str(e)})
         if self.path == "/api/sites":
@@ -755,15 +771,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(503, {"error": "enrollment unavailable"})
         if u.path == "/api/actions":
             try:
-                length = int(self.headers.get("Content-Length","0"))
-                if not 0 < length <= 16384:
-                    return self._send(413,{"error":"invalid length"})
-                payload = json.loads(self.rfile.read(length))
+                if "X-Smokemon-Action" in self.headers:
+                    payload = self._dashboard_json(16384)
+                else:
+                    # Preserve existing bearer clients that omit Content-Type.
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 16384:
+                        raise OverflowError
+                    payload = json.loads(self.rfile.read(length))
+            except OverflowError:
+                return self._send(413, {"error": "invalid length"})
             except (ValueError,TypeError,RecursionError):
                 return self._send(400,{"error":"invalid action, target or note"})
             try:
                 with _lock:
-                    operators.authorize(_conn, self.headers)
+                    self._authorize_operator(_conn)
                     data = triage.record(_conn,payload)
                 with _resp_meta_lock:
                     _resp_cache.clear()

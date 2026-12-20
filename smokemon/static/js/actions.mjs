@@ -4,25 +4,14 @@
 // operator is typing; the token field is cleared as soon as it has been read.
 import { clock } from "./format.mjs";
 import { html, useRef, useState } from "./html.mjs";
-import { operatorAccess } from "./operator.mjs";
+import { operatorAccess, operatorPost } from "./operator.mjs";
 
 /** True while a POST is in flight; the refresh loop holds off until it settles. */
 export const actionState = { submitting: false };
 
-/** POST one operator action with the token typed into `form`, clearing the token field. */
-async function post(form, payload) {
-  const token = form.elements.token.value;
-  form.elements.token.value = "";
-  const r = await fetch("/api/actions", {method: "POST", redirect: "error", cache: "no-store",
-    headers: {"Content-Type": "application/json", "Authorization": "Bearer " + token},
-    body: JSON.stringify(payload)});
-  const result = await r.json();
-  if (!r.ok) throw new Error(result.error);
-  return result;
-}
-
 /**
- * @param {{target: "node"|"uid", acknowledged?: boolean, access: {can_operate: boolean, operator_device?: boolean},
+ * @param {{target: "node"|"uid", acknowledged?: boolean,
+ *          access: {can_operate: boolean, operator_device?: boolean, operator_direct?: boolean},
  *          node?: string, uid?: string, windows?: any[], onDone: () => Promise<void>}} props
  */
 export function ActionForm({ target, acknowledged = false, access, node, uid, windows = [], onDone }) {
@@ -32,6 +21,8 @@ export function ActionForm({ target, acknowledged = false, access, node, uid, wi
   if (!access?.can_operate) return null;
   if (!operatorAccess(access)) return html`<p class="muted">Use HTTPS, loopback or an authorized device for operator actions.</p>`;
   const maintenance = target === "node";
+  const direct = access.operator_direct === true;
+  const post = (form, payload) => operatorPost("/api/actions", access, form.elements.token, payload);
 
   const submit = async e => {
     e.preventDefault();
@@ -62,7 +53,7 @@ export function ActionForm({ target, acknowledged = false, access, node, uid, wi
   const cancel = async id => {
     const form = formRef.current;
     if (!form || actionState.submitting) return;
-    if (!form.elements.token.value) { setError("Enter the operator token, then cancel."); return; }
+    if (!direct && !form.elements.token.value) { setError("Enter the operator token, then cancel."); return; }
     actionState.submitting = true;
     try { await post(form, {action: "maintenance_cancel", window: id}); setError(""); await onDone(); }
     catch (err) { setError(err.message); }
@@ -83,7 +74,7 @@ export function ActionForm({ target, acknowledged = false, access, node, uid, wi
         html`<select name="action" aria-label="Action"><option value=${acknowledged ? "unack" : "ack"}>${acknowledged ? "Undo acknowledgement" : "Acknowledge"}</option>
           <option value="comment">Comment</option><option value="cause">Record cause</option></select>`}
       <input name="note" aria-label="Note" placeholder="Note" maxlength="2000" />
-      <input type="password" name="token" aria-label="Operator token" autocomplete="off" placeholder="Operator token" required />
+      ${direct ? null : html`<input type="password" name="token" aria-label="Operator token" autocomplete="off" placeholder="Operator token" required />`}
       <button class="primary">Save</button><output role="alert">${error}</output>
     </form></details>`;
 }

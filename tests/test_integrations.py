@@ -58,6 +58,7 @@ def test_manage_test_preview_delete(api, seed, hub_db, monkeypatch):
     now = time.time()
     seed.heartbeat("pi-1", now - 60, site="North")
     seed.incident("pi-1", "u1", opened_ts=now - 100)
+    assert api()[1]["observed"] == {"ping.loss": ["1.1.1.1"]}
     code, data = api(ENDPOINT)
     assert code == 200 and data["ok"]
     i = data["id"]

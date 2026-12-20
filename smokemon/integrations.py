@@ -77,7 +77,16 @@ def view(conn):
     fields = "ts,target,name,kind,event,summary,count,error"
     history = [dict(zip(fields.split(","), row)) for row in
                conn.execute(f"SELECT {fields} FROM alert_history ORDER BY id DESC LIMIT 100")]
+    # Suggest actual measured targets without scanning the full incident log on each refresh.
+    # Custom patterns remain available for checks that have never raised an incident.
+    observed = {}
+    for kind, entity in conn.execute("SELECT signal,entity FROM incidents ORDER BY id DESC LIMIT 512"):
+        if isinstance(kind, str) and 0 < len(kind) <= 120 and kind.isprintable():
+            choices = observed.setdefault(kind, set())
+            if isinstance(entity, str) and 0 < len(entity) <= 120 and entity.isprintable():
+                choices.add(entity)
     return dict(integrations=list(targets.values()), rules=rules(conn), history=history,
+                observed={kind: sorted(choices) for kind, choices in observed.items()},
                 kinds=KINDS, signals=["contact", "coverage", *sorted(detect.SIGNAL_KINDS), "app.*"],
                 email_ready=bool(config.SMTP_HOST and config.SMTP_FROM))
 

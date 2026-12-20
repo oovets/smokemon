@@ -38,13 +38,17 @@ smoke storage --tables
 ```
 
 Open the dashboard on the hub's private address, port 8765 by default.
-Keep the read API and dashboard on a trusted network. Operators with the
-separate, optional operator token can acknowledge a fault, record a cause or
-set a maintenance window. Use HTTPS or loopback for those actions.
+Keep the read API and dashboard on a trusted network. With
+[direct operator access](INSTALL.md#direct-operator-access), a trusted
+Tailscale device can acknowledge faults, record causes, schedule maintenance
+and manage notifications without a token. Other clients can use an optional
+[operator token](INSTALL.md#optional-operator-token).
 
 Use **Integrations** to add and test a Slack channel or another destination.
-In **Alerts**, select the recipients, set conditions and delivery hours, then
-preview matches over seven days. See [alert rules and integrations](INSTALL.md#alert-rules-and-integrations)
+In **Alerts → Add rule**, start with a preset for an offline node, a store
+outage, poor Wi-Fi or packet loss. Choose filters, delivery hours and
+recipients, then preview matches over seven days. See
+[alert rules and integrations](INSTALL.md#alert-rules-and-integrations)
 for setup, delivery behaviour and credential backups.
 
 ## Investigate a disturbance
@@ -111,5 +115,6 @@ installed Chrome browser.
 ```bash
 uv run --no-project --python 3.12 --with playwright python scripts/check_dashboard.py
 uv run --no-project --python 3.12 --with playwright python scripts/check_alert_dashboard.py
+uv run --no-project --python 3.12 --with playwright python scripts/check_direct_dashboard.py
 uv run --no-project --python 3.12 --with playwright python scripts/check_wifi_dashboard.py
 ```

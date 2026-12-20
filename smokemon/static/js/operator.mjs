@@ -3,27 +3,52 @@
 import { html, useEffect, useRef, useState } from "./html.mjs";
 
 export function operatorAccess(data) {
-  return window.isSecureContext || data?.operator_device === true;
+  return window.isSecureContext || data?.operator_device === true || data?.operator_direct === true;
+}
+
+/** Use device access only when explicitly granted. Never retry a failed request with a different credential. */
+export async function operatorPost(url, access, field, payload) {
+  const headers = {"Content-Type": "application/json"};
+  const direct = access.operator_direct === true;
+  if (direct) {
+    headers["X-Smokemon-Action"] = "operator";
+  } else {
+    if (!field?.value) {
+      field?.focus();
+      throw new Error("Enter the operator token.");
+    }
+    headers.Authorization = "Bearer " + field.value;
+    field.value = "";
+  }
+  const response = await fetch(url, {
+    method: "POST", mode: "same-origin", redirect: "error", cache: "no-store",
+    credentials: direct ? "omit" : "same-origin", headers, body: JSON.stringify(payload),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Operator request failed.");
+  return result;
 }
 
 export function OperatorControl({ data, onDone }) {
   const [dialog, setDialog] = useState(null);
   if (data.can_manage_operator !== true || !operatorAccess(data)) return null;
-  const open = () => setDialog({active: data.can_operate, revision: data.operator_revision});
+  const direct = data.operator_direct === true;
+  const active = data.operator_token_active === true;
+  const open = () => setDialog({active, revision: data.operator_revision});
   const close = changed => {
     setDialog(null);
     if (changed) onDone();
   };
-  return html`<button id="manage-operator" type="button" class=${data.can_operate ? "" : "primary"}
-    aria-haspopup="dialog" onClick=${open}>${data.can_operate ? "Manage token" : "Create operator token"}</button>
-    ${dialog ? html`<${OperatorDialog} active=${dialog.active} revision=${dialog.revision} onClose=${close} />` : null}`;
+  return html`<button id="manage-operator" type="button" class=${direct || active ? "" : "primary"}
+    aria-haspopup="dialog" onClick=${open}>${direct ? "API token" : active ? "Manage token" : "Create operator token"}</button>
+    ${dialog ? html`<${OperatorDialog} direct=${direct} active=${dialog.active} revision=${dialog.revision} onClose=${close} />` : null}`;
 }
 
 const labels = {create: "Create token", replace: "Replace token", disable: "Disable token"};
 const titles = {create: "Create operator token", manage: "Manage operator token", replace: "Replace operator token?",
   disable: "Disable operator token?", issued: "Save your operator token", disabled: "Operator token disabled"};
 
-function OperatorDialog({ active, revision, onClose }) {
+function OperatorDialog({ direct, active, revision, onClose }) {
   const [screen, setScreen] = useState(active ? "manage" : "create");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -125,15 +150,19 @@ function OperatorDialog({ active, revision, onClose }) {
     onCancel=${e => { e.preventDefault(); if (!busy) close(); }}
     onClose=${() => onClose(submitted.current)}>
     <div class="title-row"><h2 id="operator-title">${titles[screen]}</h2></div>
+    ${direct && (screen === "create" || screen === "manage") ? html`<p><b>This device already has operator access.</b>
+      A token is optional for other devices and API clients.</p>` : null}
     ${!done ? html`<p>Anyone with this token can manage integrations and alert rules, send test notifications,
       acknowledge incidents, add notes and schedule maintenance.</p>` : null}
     ${screen === "create" ? html`<p>The hub will show the new token once. Save it in your password manager.</p>` : null}
     ${screen === "manage" ? html`<p>The token is active. If you have lost it, replace it to get a new one.</p>` : null}
     ${screen === "replace" ? html`<p class="warn">The current token will stop working immediately for everyone.
       Save the new token and update any tools that use the old one.</p>` : null}
-    ${screen === "disable" ? html`<p class="bad">Everyone will lose operator access immediately.
+    ${screen === "disable" ? html`<p class="bad">Clients using this token will lose access immediately.
       Existing rules and integrations will keep running.</p>` : null}
-    ${screen === "disabled" ? html`<p>To restore operator access, create a new token in Alerts or Integrations.</p>` : null}
+    ${direct && (screen === "disable" || screen === "disabled") ?
+      html`<p>This device keeps operator access even when the token is disabled.</p>` : null}
+    ${!direct && screen === "disabled" ? html`<p>To restore operator access, create a new token in Alerts or Integrations.</p>` : null}
     <div hidden=${screen !== "issued"}>
       <p>Save this token in your password manager. Paste it when asked for an operator token.</p>
       <label for="operator-token">Operator token</label>

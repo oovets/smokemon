@@ -55,22 +55,28 @@ flagging even where the trade-off is documented.
   destinations. restrict this list to trusted administrators. site assignments
   stay on the hub and do not change node keys or installation defaults.
 
-- the optional operator actions use a separate bearer token. anyone with that
-  token can acknowledge incidents, add notes, silence nodes, change alert
-  routing, configure outbound destinations and send tests. restrict the token
-  to operators trusted to send incident data outside the hub.
-  anyone with access to a device in `SMOKEMON_OPERATOR_ADMINS` can create,
-  replace or disable a dashboard token. this permission is separate from fleet
-  updates and enrollment. only allow trusted single-user devices connecting
-  directly over tailscale with a configured dashboard origin. other browsers
-  need HTTPS or loopback for token entry.
+- operators can acknowledge incidents, add notes, silence nodes, change
+  alert routing, configure outbound destinations and send tests. only grant
+  access to people trusted to send incident data outside the hub.
+
+- `SMOKEMON_OPERATOR_ADMINS` authorizes dashboard token management.
+  devices also listed in `SMOKEMON_OPERATOR_DIRECT` can perform operator
+  actions without a token. both require a configured dashboard origin in
+  `SMOKEMON_WEB_INVITE_ORIGINS`. use dedicated single-user devices connected
+  directly over tailscale. never list a proxy or shared host. anyone who
+  can run requests on a trusted device can exercise its permissions.
+  origin and header checks protect browser requests against cross-site
+  submissions. the hub rejects forwarding headers and mixed credentials.
+  fleet updates and site edits use separate permissions.
 
 - the hub displays each generated token once and stores its digest in the
-  local hub database. replacing or disabling the token revokes it immediately.
-  an environment `SMOKEMON_OPERATOR_TOKEN` takes precedence and prevents
-  dashboard changes. leave both operator settings empty to disable access.
-  restoring a backup or re-enabling dashboard management can restore a
-  previous digest. replace the token after a restore.
+  local hub database. replacing or disabling it revokes bearer access with
+  that token immediately. direct device access remains active. to revoke
+  device access, remove the device from both lists and restart the hub.
+  review any tokens the device could have issued.
+  an environment `SMOKEMON_OPERATOR_TOKEN` takes precedence and locks
+  dashboard token management. restoring a backup or re-enabling dashboard
+  management can reactivate a stored token. replace it after a restore.
 
 - fping needs raw-socket privileges (smokemon.probes.ping). install.sh grants them with
   setcap cap_net_raw+ep on the fping binary, so no sudo and no sudoers rule are needed.
@@ -115,12 +121,10 @@ flagging even where the trade-off is documented.
   use the interactive smoke-invite workflow to keep the code out of the
   command line. omit codes, commands and private node settings from reports.
 
-- setting SMOKEMON_WEB_INVITE_ORIGINS enables code generation for all clients
-  that can reach the private dashboard. the origin and custom header checks
-  guard browser requests against cross-site form submission. they do not
-  authenticate the person or device. leave the setting empty on networks
-  where dashboard viewers should only read data. incident actions retain
-  their own token requirement.
+- when the private installer is enabled, setting SMOKEMON_WEB_INVITE_ORIGINS
+  enables code generation for all clients that can reach the private
+  dashboard. limit network access to trusted viewers. the operator device
+  lists do not restrict who can issue installation codes.
 
 - sqlite wal on a shared host is readable by anything with file-system access. no row-level
   encryption is performed.

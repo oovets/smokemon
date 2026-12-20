@@ -3,6 +3,11 @@
 ```text
 == unreleased ==
 
+- allow trusted devices to manage alerts, integrations and incident actions
+  directly from the dashboard. api tokens remain optional for other clients.
+- add rule presets for offline nodes, weak or unstable wi-fi and packet loss.
+  choose filters from dropdowns and preview seven days of matches. new rules
+  preselect the destination when exactly one integration is enabled.
 - assign sites after installation from sites & nodes. reuse a group code
   across stores and edit individual nodes or several at once. replay keeps
   the assignment in effect at the selected time.

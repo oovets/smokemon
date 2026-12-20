@@ -117,10 +117,10 @@ Include the port and omit paths, fragments and wildcards.
 SMOKEMON_WEB_INVITE_ORIGINS=http://monitor:8765,http://100.80.90.10:8765
 ```
 
-Anyone who can reach the private dashboard can then issue codes without
-signing in. Enable this only on a trusted network. Leave the setting empty
-to keep code generation on the hub CLI. This setting is independent of
-incident-management permissions.
+With the installer enabled, anyone who can reach the private dashboard can
+then issue codes without signing in. Enable this only on a trusted network.
+Leaving the origins empty limits code generation to the hub CLI and disables
+[direct operator access](#direct-operator-access).
 
 **For each group**, open **Overview** or **Sites & nodes** and select
 **+ Add nodes**. Set a node limit, duration and optional site, then choose
@@ -349,11 +349,12 @@ hub (smokemon.hub)
   SMOKEMON_HUB_BIND        listen address (module default 0.0.0.0, set a private interface)
   SMOKEMON_PUBLIC_URL      base URL for incident links in alerts (optional)
   SMOKEMON_ENROLL_ARCHIVE  absolute .pyz path to enable group enrollment (off by default)
-  SMOKEMON_WEB_INVITE_ORIGINS  comma-separated private dashboard origins for issuing codes (default empty)
+  SMOKEMON_WEB_INVITE_ORIGINS  exact HTTP origins for enrollment and device access, comma separated (default empty)
   SMOKEMON_UPDATE_ADMINS   direct Tailscale IPv4 addresses for fleet updates and site edits (default empty)
   SMOKEMON_UPDATE_LEGACY   shared-key node=source-ip pairs, comma separated (default empty)
   SMOKEMON_OPERATOR_TOKEN  optional operator credential managed outside the dashboard
   SMOKEMON_OPERATOR_ADMINS direct Tailscale IPv4 devices for dashboard token setup (default empty)
+  SMOKEMON_OPERATOR_DIRECT admin device addresses allowed to operate without a token (default empty)
   SMOKEMON_HUB_PORT        port                   (default 8765)
   SMOKEMON_HUB_SECRET      shared secret          (must match the nodes)
   SMOKEMON_HUB_MAX_BODY    max POST bytes         (default 64 MiB)
@@ -467,46 +468,69 @@ python -m smokemon.notify    alert on the last hour's incidents (for a timer)
 Configure notifications on the hub. Nodes need no credentials or software changes.
 Set `SMOKEMON_PUBLIC_URL` to the base address operators use for incident and node links.
 
-On a private hub, an administrator can enable token management once by setting
-the exact dashboard origins and trusted device addresses in the hub service
-environment and restarting `smokemon-hub.service`. For example, a hub reachable
-at `monitor` with one trusted operator device can use the following settings.
+## Direct operator access
+
+To operate the dashboard without a token from a trusted Mac, put its
+Tailscale IPv4 address in **both** device lists. Add the exact HTTP origin
+you open in the browser, including the port. This example uses a hub at
+`100.80.90.10` and a Mac at `100.80.90.11`. Substitute your own addresses
+in the hub service environment and restart `smokemon-hub.service`.
 
 ```text
 SMOKEMON_WEB_INVITE_ORIGINS=http://monitor:8765,http://100.80.90.10:8765
 SMOKEMON_OPERATOR_ADMINS=100.80.90.11
+SMOKEMON_OPERATOR_DIRECT=100.80.90.11
 ```
 
-Only list dedicated devices that connect directly over Tailscale. Anyone using
-one can replace the token. Never list a proxy. The origins also enable web
-invitations for all viewers when the private installer is configured.
+Connect directly over Tailscale using one of the listed origins. You can
+manage integrations and rules, acknowledge incidents and schedule maintenance
+even with the operator token disabled. To keep token management but require
+a token for those actions, omit `SMOKEMON_OPERATOR_DIRECT`.
 
-From a listed device open **Integrations** or **Alerts** and select
-**Create operator token → Create token**. Use **Copy token**, save the value
-in a password manager and select **Done**. The dialog closes after one minute.
-The token starts working immediately. **Manage token** lets an administrator
-replace a lost token or disable access. Either action invalidates the previous
-token and leaves existing notification delivery running.
+Only list dedicated single-user devices. Anyone using one inherits its
+permissions. Never list a proxy. When the [private installer](#add-linux-nodes-using-a-group-code)
+is enabled, these origins also allow all dashboard viewers to issue installation codes.
+
+## Optional operator token
+
+For other devices or API clients, open **Integrations** or **Alerts** on
+an administrator device. Select **API token → Create token**. Devices listed
+only in `SMOKEMON_OPERATOR_ADMINS` show **Create operator token** or
+**Manage token** instead. Choose **Copy token**, save it in a password
+manager and select **Done**. The hub shows it once for up to one minute.
+
+Replacing or disabling a token revokes it immediately. Direct device access
+and existing notification delivery continue. To revoke a device's permissions,
+remove its address from both lists and restart the hub.
 
 Alternatively, set `SMOKEMON_OPERATOR_TOKEN` in the service environment and
 restart the hub. This takes precedence over a dashboard token and locks
-dashboard management. Use HTTPS or loopback for token entry outside the
-explicitly authorized direct Tailscale connection.
+token management in the dashboard. Other devices need HTTPS or loopback
+for token entry.
+
+## Create an alert rule
 
 1. Choose **Integrations → Add integration**. For Slack, create an
    [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)
    for the channel, give the destination a recognisable name and paste its URL.
    Use one integration per channel. The hub sends Slack Block Kit messages.
-2. Select **Send test** and confirm with the operator token. This sends a real
+2. Select **Send test** and confirm. This sends a real
    test to the saved destination, even when disabled. It creates no Smokemon
    incident. Check **Delivery history** for acceptance or failure.
-3. Choose **Alerts → Add rule** and select one or more destinations. For a
-   store outage, use signal `contact`, severity **Critical** and a minimum of
-   three nodes per site. For high packet loss, use `ping.loss`, a peak above
-   20 and a five-minute minimum incident age.
-4. Choose **Preview 7 days** before saving. The preview runs without sending
-   or saving anything. The dashboard clears the token after each request.
-   Enter it again to save, or leave **Rule enabled** unchecked to save a draft.
+3. Open **Alerts → Add rule**. Choose **Node offline** for missing heartbeats
+   (`contact`) or **Site outage** for two or more nodes offline at the same
+   site. Other presets include **Weak Wi-Fi**, **Unstable Wi-Fi**,
+   **High packet loss** and **High latency**.
+4. Choose the signal, site, node and minimum duration from the dropdowns.
+   Selecting a site narrows the node list. Open **Advanced filters** to set
+   severity, minimum nodes per site, target and recorded peak. Choose a
+   target from recent incidents or use a custom pattern such as `store-*`.
+5. In **Delivery hours**, choose all day, weekday office hours, daily store
+   hours, nights or **Custom hours**. Check the time zone. If exactly
+   one dashboard integration is enabled, new rules preselect it in **Send to**.
+6. Choose **Preview 7 days** to check matches without saving or sending.
+   Select **Create rule** to save. Leave **Rule enabled** unchecked for a draft.
+   On devices that prompt for a token, enter it again after previewing.
 
 | Service | Destination |
 | --- | --- |
@@ -578,7 +602,8 @@ The hub listens on 8765/tcp. Writes go to `POST /ingest` with the `X-Smokemon-Ke
 | `POST /api/sites` | Save site assignments from an authorized dashboard. Send `changes` with `node`, `site` and the last seen `site_revision` as `revision`. A stale revision rejects the whole batch with 409. |
 | `GET /api/alerts` | Tracked alerts, delivery status and maintenance windows |
 | `GET /api/integrations` | Public destination metadata, rules and delivery history |
-| `POST /api/operator-token` | Direct operator administrator only. Create, replace or disable the dashboard credential. |
+| `POST /api/operator-token` | Devices in `SMOKEMON_OPERATOR_ADMINS` can create, replace or disable the dashboard credential. |
+| `POST /api/actions` | Incident notes, acknowledgement and maintenance windows |
 | `POST /api/integrations` | Operator actions `save`, `enabled`, `delete`, `test` |
 | `POST /api/alert-rules` | Operator actions `save`, `enabled`, `delete`, `preview` |
 | `GET /api/*` | `overview` `storage` `trends` `nodes` `fleet` `incidents` `incident` `density` `logs` `inventory` `hub-health` `cost` `ingest-rate` |
@@ -593,19 +618,24 @@ incidents. To preserve those digest filters, choose 2, 3 or 4 respectively.
 The hub's existing 1 to 4 scale is unchanged. Review this shared setting
 before enabling either delivery path.
 
-Operator actions are disabled by default. Use a separate
-[operator token](#alert-rules-and-integrations) for these actions.
-Serve the dashboard over a trusted encrypted connection. `POST /api/actions` requires
-`Authorization: Bearer TOKEN`. An incident UID supports `ack`, `unack`, `comment`
+Operator actions are disabled by default. API clients use
+`Authorization: Bearer TOKEN` with an [operator token](#optional-operator-token)
+over a trusted encrypted connection. [Direct dashboard access](#direct-operator-access)
+applies only to JSON posts to the exact paths `/api/actions`, `/api/integrations`
+and `/api/alert-rules`. The hub checks the device, host and matching origin.
+The dashboard sends `X-Smokemon-Action: operator` and omits `Authorization`.
+The hub rejects requests that combine these methods.
+
+An incident UID supports `ack`, `unack`, `comment`
 and `cause` actions. A `maintenance` action takes a node name and up to 10,080
 minutes, and optionally `starts_at` (unix seconds, up to 30 days ahead) to schedule
 the window instead of starting it now. A window that starts now replaces the
-node's running window; zero minutes ends it. `maintenance_cancel` with a `window`
+node's running window. Zero minutes ends it. `maintenance_cancel` with a `window`
 id removes a running or scheduled window. Running and scheduled windows are listed
 by `GET /api/alerts`. Operator notes are visible to dashboard readers.
 Acknowledgement and maintenance suppress paging while the original measurements
-and incident history remain available; an incident still open when a window ends
-pages then.
+and incident history remain available. Paging resumes if a fault is still open
+when the window ends.
 
 `GET /api/overview?at=UNIX_SECONDS` returns the overview as the hub saw it at that
 moment, rebuilt from the transition log and heartbeats (up to the longest history

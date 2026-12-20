@@ -47,7 +47,7 @@ export function AlertsSection({ on, data, fleet, routing, onDone }) {
       windows.length ? html`<ul class="tape">${windows.map(w => html`<li key=${w.id}>
         ${tag(w.state, w.state === "active" ? "warn" : "")} ${link("node", w.node)}
         <span>${clock(w.from_ts)} – ${clock(w.until_ts)}</span><span class="muted">${w.note}</span></li>`)}</ul>` :
-        html`<p class="muted">No window is running or scheduled. Plan one from a node's page (operator token required).</p>`,
+        html`<p class="muted">No window is running or scheduled. Plan one from a node's page${routing?.operator_direct === true ? "" : " (operator token required)"}.</p>`,
       html`<p class="muted">During a window, notifications for that node are held; incidents are still recorded, and one still open when the window ends alerts then.</p>`,
       html`<h3 class="panel-title">Tracked alerts</h3>`,
       data.alerts.length ? html`<div class="scroll"><table>

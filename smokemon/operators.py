@@ -23,12 +23,13 @@ def _current(conn):
     return conn.execute("SELECT digest,revision FROM operator_access WHERE id=1").fetchone() or (None, 0)
 
 
-def status(conn, device):
+def status(conn, device, direct=False):
     """Return only the capabilities for this request, outside shared dashboard caches."""
     digest, revision = _current(conn) if config.OPERATOR_ADMINS and not config.OPERATOR_TOKEN else (None, 0)
     manage = device and not config.OPERATOR_TOKEN
-    result = dict(can_operate=bool(config.OPERATOR_TOKEN or digest),
-                  operator_device=device, can_manage_operator=manage)
+    active = bool(config.OPERATOR_TOKEN or digest)
+    result = dict(can_operate=active or direct, operator_token_active=active,
+                  operator_device=device, operator_direct=direct, can_manage_operator=manage)
     if manage:
         result["operator_revision"] = revision
     return result

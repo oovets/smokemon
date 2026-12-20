@@ -572,6 +572,37 @@ label.inline{display:inline-flex;align-items:center;gap:8px;font:500 12px var(--
 .route-options label{padding:4px 10px;border:1px solid var(--rule-2)}
 .route-editor p{margin:8px 0}
 .route-submit{margin-top:14px;border-top:1px solid var(--rule-2);padding-top:12px;align-items:flex-end}
+.rule-start,.rule-match{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.rule-start{padding:14px 16px;background:var(--paper-lo);border-left:4px solid var(--ink);margin-bottom:16px}
+.rule-start select{font-weight:600}
+.rule-match{grid-template-columns:repeat(4,minmax(0,1fr))}
+.rule-choice{min-width:0}.rule-choice>input{margin-top:6px}
+.rule-advanced{margin:16px 0;border-block:1px dashed var(--rule-2)}
+.rule-advanced summary{padding:12px 0;text-decoration:none}
+.rule-advanced summary span{margin-left:10px;font:400 14px/1.5 var(--sans);letter-spacing:normal;
+  text-transform:none;color:var(--graphite);overflow-wrap:anywhere}
+.rule-advanced summary:hover,.rule-advanced summary:hover span{color:var(--ink)}
+.rule-advanced[open] summary{font-weight:700}
+.rule-delivery,.rule-custom-time{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 20px}
+.rule-delivery>label:not(.route-check){flex:1 1 200px;max-width:320px}
+.rule-recipients{flex:2 1 240px;min-width:0;overflow-wrap:anywhere}
+.rule-recipients>b{display:block;font:600 13px/1.5 var(--sans);margin-bottom:4px}
+.rule-recipients .route-options,.rule-custom-time .route-days{margin:0;gap:6px}
+.rule-recipients .route-check{min-height:40px}
+.rule-recipients label:has(:checked){background:var(--paper-lo);border-color:var(--ink)}
+.rule-custom-time{margin-top:14px}.rule-custom-time .route-days{gap:4px 12px}
+.rule-custom-time>label{flex:1 1 110px;max-width:160px}
+.rule-match .route-peak{grid-template-columns:repeat(auto-fit,minmax(min(88px,100%),1fr))}
+@media(max-width:940px){
+  .rule-match{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rule-delivery>label:not(.route-check){max-width:none}
+}
+@media(max-width:570px){
+  .rule-start,.rule-match{grid-template-columns:minmax(0,1fr)}
+  .rule-start{padding:10px}
+  .rule-advanced summary span{display:block;margin:4px 0 0}
+  .rule-delivery>label:not(.route-check),.rule-recipients{flex-basis:100%}
+}
 .rule-preview{border-top:2px solid var(--ink);padding-top:16px;min-width:0}
 .rule-preview .scroll{max-height:350px}
 .rule-preview th{position:sticky;top:0;background:var(--paper-hi)}

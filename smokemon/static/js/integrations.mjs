@@ -3,7 +3,7 @@
 import { actionState } from "./actions.mjs";
 import { clock, exactTime } from "./format.mjs";
 import { html, useEffect, useRef, useState } from "./html.mjs";
-import { OperatorControl, operatorAccess } from "./operator.mjs";
+import { OperatorControl, operatorAccess, operatorPost } from "./operator.mjs";
 import { tag } from "./ui.mjs";
 
 export const types = {slack: "Slack", teams: "Microsoft Teams", discord: "Discord", ntfy: "ntfy",
@@ -28,7 +28,7 @@ export function Controls({ item, open, test = false }) {
 }
 
 // Share the token gate, preview and confirm actions without remounting form fields on a refresh.
-export function Editor({ edit, rules = false, children, values, onClose, onDone, preview = null }) {
+export function Editor({ edit, access, rules = false, children, values, onClose, onDone, preview = null }) {
   const { action, item } = edit;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -41,7 +41,7 @@ export function Editor({ edit, rules = false, children, values, onClose, onDone,
   const heading = saving ? (item.id ? "Edit " : "New ") + subject : label + " · " + item.name;
   useEffect(() => {
     formRef.current?.scrollIntoView({block: "nearest"});
-    formRef.current?.querySelector("input:not([type=checkbox])")?.focus({preventScroll: true});
+    formRef.current?.querySelector("#rule-preset, input:not([type=checkbox])")?.focus({preventScroll: true});
   }, []);
 
   const submit = async e => {
@@ -49,24 +49,20 @@ export function Editor({ edit, rules = false, children, values, onClose, onDone,
     if (busy || actionState.submitting) return;
     const form = e.currentTarget;
     const testing = e.submitter?.value === "preview";
-    const token = form.elements.operator;
     setError("");
-    if (!token.value) { setError("Enter the operator token."); token.focus(); return; }
     const body = {action: testing ? "preview" : action};
     if (item.id != null) body.id = item.id;
     if (action === "enabled") body.enabled = !item.enabled;
     if (saving) Object.assign(body, values(new FormData(form)));
-    const auth = "Bearer " + token.value;
-    token.value = "";
     setBusy(true);
     actionState.submitting = true;
     try {
-      const response = await fetch(rules ? "/api/alert-rules" : "/api/integrations", {
-        method: "POST", headers: {"Authorization": auth, "Content-Type": "application/json"},
-        body: JSON.stringify(body), redirect: "error", cache: "no-store"});
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      if (testing) { setResult(data); return; }
+      const data = await operatorPost(rules ? "/api/alert-rules" : "/api/integrations", access, form.elements.operator, body);
+      if (testing) {
+        setResult(data);
+        requestAnimationFrame(() => form.querySelector(".rule-preview")?.scrollIntoView({block: "nearest"}));
+        return;
+      }
       if (data.error) { setError(data.error); await onDone(); return; }
       if (form.isConnected) {
         onClose(action === "test" ? "Destination accepted the test." :
@@ -86,7 +82,8 @@ export function Editor({ edit, rules = false, children, values, onClose, onDone,
         action === "delete" ? html`<p class="bad">Delete this ${subject} permanently? Delivery history will be kept.</p>` :
         html`<p>${item.enabled ? "Pause deliveries through this " : "Resume deliveries through this "}${subject}.</p>`}
       <div class="flex route-submit">
-        <label>Operator token<input name="operator" type="password" autocomplete="off" required /></label>
+        ${access.operator_direct === true ? null :
+          html`<label>Operator token<input name="operator" type="password" autocomplete="off" required /></label>`}
         <button type="submit" class="primary">${busy ? "Working…" : label}</button>
         ${preview && saving ? html`<button type="submit" value="preview" formNoValidate>Preview 7 days</button>` : null}
         <button type="button" onClick=${() => onClose("")}>Cancel</button>
@@ -104,7 +101,7 @@ function DestinationEditor({ edit, data, onClose, onDone }) {
     ...Object.fromEntries(["url", "address", "token", "chat"].filter(k => f.has(k)).map(k => [k, f.get(k)]))});
   const secret = (key, label) => html`<label>${label}<input type="password" name=${key} required=${!item.id}
     autocomplete="off" maxlength="4096" placeholder=${item.id ? "Leave blank to keep current" : ""} /></label>`;
-  return html`<${Editor} edit=${edit} values=${values} onClose=${onClose} onDone=${onDone}>
+  return html`<${Editor} edit=${edit} access=${data} values=${values} onClose=${onClose} onDone=${onDone}>
     <div class="route-fields">
       <label>Name<input name="name" defaultValue=${item.name || ""} required maxlength="80" placeholder="Network on call" /></label>
       <label>Service<select name="kind" value=${kind} disabled=${Boolean(item.id)}
