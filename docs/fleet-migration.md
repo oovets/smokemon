@@ -61,7 +61,7 @@ install wave. Each apply rechecks device identity and probes online targets.
 Inspect individual results even when a batch exits nonzero.
 
 Retirement disables the old units and removes the standard
-`/var/lib/smokemon/node.db` and SQLite sidecars, `/etc/smokemon.env`,
+`/var/lib/smokemon/node.db`, its legacy `node.db.old-v0` copy and SQLite sidecars, `/etc/smokemon.env`,
 `/etc/smokemon.sha`, legacy executable and units. For selected test
 collectors it stops the updater and moves the test installation under
 `/var/lib/smokemon-migration/desk/`. Keep the private migration directory
@@ -123,3 +123,56 @@ retry=(--wave return --only edge-07 --users "$HOME/users.json")
 "${fleet[@]}" --apply retire "${retry[@]}"
 "${fleet[@]}" --apply install --release "$release" "${retry[@]}"
 ```
+
+### Automatically enroll the original offline group
+
+The optional systemd timer checks the original `return` wave one minute after each
+pass. Use it for an approved group of offline, legacy-only Linux nodes. It
+deletes legacy node data on return. A new Tailscale device, address or SSH
+host key requires separate review. Missing devices do not block other stores.
+
+On the production hub, use a private cutover directory containing the reviewed
+`plan.json`, `scripts/{migrate_fleet,migrate_returns,migration_node}.py` and the
+two `deploy/systemd/smokemon-return.*` templates. Run as the SSH operator who
+can run `sudo -n /usr/local/bin/smoke-invite`, read Nomad and use the pinned SSH
+keys without a terminal. The hub's root-owned `/usr/local/lib/smokemon.pyz` is
+the release source. The controller checks the hub's download against that file
+before retiring any collector, including after future hub upgrades.
+
+Review the original plan's SHA-256 and offline count before creating a launcher.
+Use a fresh directory per cutover. The following example pins 54 nodes.
+
+```bash
+set -eu
+sha256sum plan.json
+fingerprint=$(sha256sum plan.json | cut -d' ' -f1)
+cat >return-online <<EOF
+#!/bin/sh
+set -eu
+cd "$PWD"
+exec /usr/bin/python3 -B -u -m scripts.migrate_returns --plan-sha256 $fingerprint --count 54 "\$@"
+EOF
+chmod 700 return-online
+./return-online
+```
+
+The command above reports status. To enable automatic migration after review,
+run the following from the same directory.
+
+```bash
+sed -e "s|__CUTOVER__|$PWD|g" -e "s|__USER__|$(id -un)|g" \
+  deploy/systemd/smokemon-return.service >smokemon-return.service
+sudo install -m 0644 smokemon-return.service deploy/systemd/smokemon-return.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now smokemon-return.timer
+systemctl list-timers smokemon-return.timer
+journalctl -u smokemon-return.service -n 20
+```
+
+Up to eight nodes run per pass. Failed attempts back off from one to fifteen
+minutes. Each pass checks for fresh telemetry and a matching updater digest,
+even while an earlier attempt is waiting to retry. `return-state.json` records
+verified nodes and pending retries. The timer disables itself once the entire
+group is verified. To pause future passes manually, use
+`sudo systemctl disable --now smokemon-return.timer` and let any running service
+finish. Resume with `sudo systemctl enable --now smokemon-return.timer`.

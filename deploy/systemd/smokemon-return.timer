@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Smokemon offline migration group every minute
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=60s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

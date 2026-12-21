@@ -1,0 +1,13 @@
+[Unit]
+Description=Migrate returning Smokemon nodes from the reviewed offline inventory
+After=network-online.target tailscaled.service smokemon-hub.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__CUTOVER__
+UMask=0077
+TimeoutStartSec=20min
+ExecStart=__CUTOVER__/return-online --apply
+ExecStartPost=/bin/sh -c 'if test -f return-complete; then /usr/bin/sudo -n /usr/bin/systemctl disable --now --no-block smokemon-return.timer; fi'

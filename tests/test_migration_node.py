@@ -51,6 +51,7 @@ def machine(monkeypatch, tmp_path):
     archive("0.18.0")
     for suffix in ("", "-wal", "-shm", "-journal"):
         create("var/lib/smokemon/node.db" + suffix)
+        create("var/lib/smokemon/node.db.old-v0" + suffix)
     create("var/lib/smokemon/unrelated.db", "untouched")
     monkeypatch.setattr(worker, "_ip", _ip)
     ctl = Mock(side_effect=lambda *cmd: cmd[0] not in ("is-active", "is-enabled"))

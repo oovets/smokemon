@@ -34,7 +34,8 @@ DESK_FILES = (
     *(UNIT + u for u in DESK_UNITS), DESK_ENV,
 )
 LEGACY_FILES = (
-    *("var/lib/smokemon/node.db" + ext for ext in ("", "-wal", "-shm", "-journal")),
+    *("var/lib/smokemon/" + db + ext for db in ("node.db", "node.db.old-v0")
+      for ext in ("", "-wal", "-shm", "-journal")),
     "etc/smokemon.sha", "usr/local/lib/smokemon.pyz", "usr/local/bin/smoke",
     *(UNIT + u for u in OLD_UNITS), OLD_ENV,
 )
