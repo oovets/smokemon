@@ -1,6 +1,7 @@
 """Radio fixtures and an offline collector, with no network or elevated permissions."""
 
 import json
+import os
 import re
 import subprocess
 from collections import deque
@@ -9,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from smokemon import adapters, baseline, collect, config, detect, heartbeat, incidents, signals
+from smokemon import adapters, band_status, baseline, collect, config, detect, heartbeat, incidents, signals
 from smokemon.adapters import linux
 from smokemon.probes import ping, wifi
 
@@ -127,6 +128,19 @@ def node(node_db, monkeypatch):
     yield t
     for module in (detect, signals, baseline):
         module.reset()
+
+
+def test_heartbeat_includes_fresh_public_decision_only(node, tmp_path, monkeypatch):
+    status = tmp_path / "status.json"
+    monkeypatch.setattr(band_status, "STATUS", status)
+    node.sample()
+    now = heartbeat.time.time()
+    public = dict(state="watching", ts=now - 3, source="2.4", reason="healthy")
+    status.write_text(json.dumps(dict(public, network="private", ticket={"secret": "omit"})))
+    os.utime(status, (now, now))
+    assert node.beat()["adaptive"] == public
+    node.sample(seconds=301)
+    assert "adaptive" not in node.beat()
 
 
 def test_rollup_writes_only_heartbeat_and_delta_across_windows(node):

@@ -70,6 +70,8 @@ for setup, delivery behaviour and credential backups.
    filter the fleet, then a node to compare signal, link rate, gateway and
    external loss alongside reconnections over 24 hours, 7 days or 30 days.
    The [operations guide](docs/operations.md) explains the ranking.
+   On enrolled Linux nodes with paired profiles, [adaptive band selection](INSTALL.md#adaptive-wi-fi-band-selection)
+   can test the other band after sustained degradation and show the result here.
 
 For a camera, checking the age of the last successfully written frame can
 catch a stalled pipeline while the process still runs. See the [application

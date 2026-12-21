@@ -91,6 +91,38 @@ def test_diagnostics(seed, hub_conn, changes, gw, external, quality, reason):
     assert reason in row["diagnosis"]
 
 
+def test_adaptive_decision_exposes_only_public_fields(seed, hub_conn):
+    decision = dict(state="restored", reason="worse", ts=NOW - 30, source="2.4", target="5", until=NOW + 3600,
+                    before=dict(loss=0, rtt=18, failures=0.1), after=dict(loss=2, rtt=17.5, failures=1.35))
+    payload = dict(decision, ticket="secret", after=dict(decision["after"], ssid="secret"))
+    seed.heartbeat("till", NOW, ping_iface="wlan0", wifi_json=link(adaptive=payload))
+    row, = wifiapi.overview(hub_conn, NOW)["nodes"]
+    assert row["adaptive"] == decision
+    data = wifiapi.history(hub_conn, "till", now=NOW)
+    assert data["row"]["adaptive"] == decision
+    assert "secret" not in json.dumps(data)
+
+
+@pytest.mark.parametrize("bad", [
+    None, [], {}, {"state": ["kept"], "ts": NOW, "reason": "improved"},
+    {"state": "blocked", "ts": NOW, "reason": "secret"},
+    {"state": "trial", "ts": True, "reason": "degraded"},
+])
+def test_invalid_or_missing_adaptive_report_preserves_link(seed, hub_conn, bad):
+    seed.heartbeat("door", NOW, ping_iface="wlan0", wifi_json=link(adaptive=bad))
+    row, = wifiapi.overview(hub_conn, NOW)["nodes"]
+    assert "adaptive" not in row and row["band"] == "5 GHz"
+
+
+def test_adaptive_optional_values_are_individually_checked(seed, hub_conn):
+    valid = dict(state="trial", ts=NOW, reason="degraded", source="5")
+    malformed = dict(valid, until=NOW - 1, target="secret", before=dict(loss=110, rtt=-1, failures=True),
+                     after=dict(loss=0, failures=float("inf"), rtt="secret"))
+    seed.heartbeat("till", NOW, ping_iface="wlan0", wifi_json=link(adaptive=malformed))
+    row, = wifiapi.overview(hub_conn, NOW)["nodes"]
+    assert row["adaptive"] == dict(valid, after={"loss": 0})
+
+
 def test_roaming_history_has_gaps_and_keeps_paths_separate(seed, hub_conn):
     events = [
         {"ts": NOW - 620, "kind": "roam", "from": "AP-123ABC4567", "to": "AP-123ABC4568", "gateway_loss": 20},

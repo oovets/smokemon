@@ -11,6 +11,13 @@ const sub = text => text ? html`<small class="wf-sub">${text}</small>` : null;
 const empty = text => html`<div class="empty">${text}</div>`;
 const title = text => text ? text[0].toUpperCase() + text.slice(1) : "Unknown";
 
+function bandDecision(a) {
+  const band = ["restored", "recovering"].includes(a.state) ? a.source : a.target;
+  const label = {watching: "Monitoring", trial: "Testing", kept: "Kept", restored: "Restored",
+    blocked: "Blocked", recovering: "Restoring"}[a.state];
+  return band && !["watching", "blocked"].includes(a.state) ? label + " " + band + " GHz" : label;
+}
+
 function connection(r) {
   if (r.liveness !== "live") return tag(r.liveness === "dead" ? "Offline" : title(r.liveness), "unknown");
   const mode = {wifi: "Active Wi-Fi", standby: "Wi-Fi standby", ethernet: "Ethernet", router: "Router"};
@@ -62,7 +69,9 @@ function ranking(sites, choose) {
 function nodeTable(rows) {
   return ledger([["Node / site", 16], ["Connection", 17], ["Signal", 14], ["TX link", 11], ["Loss · GW / Internet", 15], ["Assessment", 27, true]],
     rows.map(r => [
-      [link("wifi", r.node, r.node), sub(r.site || "Unassigned")], connection(r), signal(r),
+      [link("wifi", r.node, r.node), sub(r.site || "Unassigned")],
+      [connection(r), r.liveness === "live" && r.adaptive ? sub("Adaptive · " + bandDecision(r.adaptive)) : null],
+      signal(r),
       r.liveness === "live" && r.mode !== "router" ? value(r.tx_mbps, " Mb/s") : "—",
       r.liveness === "live" && r.mode === "wifi" ? value(r.gateway_loss, "%") + " / " + value(r.internet_loss, "%") : "—",
       assessment(r),
@@ -234,6 +243,32 @@ function currentLink(r) {
   </div>`;
 }
 
+function adaptiveBand(r) {
+  const a = r.adaptive;
+  if (!a) return null;
+  const reason = {
+    healthy: "No band change needed.", insufficient: "Waiting for enough measurements.",
+    degraded: "Link quality declined.", improved: "The other band performed better.",
+    no_gain: "The trial showed no clear improvement.", worse: "Link quality fell during the trial.",
+    connectivity: "Connectivity checks failed.", radio: "The radio or alternate band was unavailable.",
+    timeout: "The trial timed out.", interrupted: "The trial was interrupted.", disabled: "Band selection was disabled.",
+  }[a.reason];
+  const tone = a.state === "kept" ? "ok" : ["blocked", "recovering"].includes(a.state) ? "warn" : "";
+  const timing = a.state === "trial" ? "Trial deadline" : "Next trial allowed";
+  const rows = [[a.state === "watching" ? "Current" : "Before", a.source, a.before], ["Trial", a.target, a.after]]
+    .filter(([, , sample]) => sample)
+    .map(([period, band, sample]) => [period, band ? band + " GHz" : "—",
+      value(sample.loss, "%"), value(sample.rtt, " ms"), num(sample.failures)]);
+  return html`<div class="frame"><div class="wf-heading">
+    <div class="flex"><h3>Adaptive band selection</h3>${tag(bandDecision(a), tone)}</div>
+    <span class="muted">${a.state === "watching" ? "Last check" : "Last decision"} · ${exactTime(a.ts)}</span>
+    </div>
+    <p class="wf-note">${reason}${r.liveness === "live" && a.until > r.ts ? " " + timing + " · " + exactTime(a.until) : ""}</p>
+    ${rows.length ? ledger([["Period", 15], ["Band", 15], ["Internet loss", 20], ["Median RTT", 20],
+      ["Failures per 100 TX packets", 30]], rows) : null}
+  </div>`;
+}
+
 function WifiDetail({ data }) {
   const { row, totals, events } = data;
   const router = row.mode === "router";
@@ -241,6 +276,7 @@ function WifiDetail({ data }) {
     <div class="wf-heading"><div class="flex"><a href="#wifi">← All nodes</a>${row.site || "Unassigned"}</div>
       <div class="flex">${link("node", row.node, "Incidents")}${link("history", row.node, "History")}</div></div>
     ${currentLink(row)}
+    ${adaptiveBand(row)}
     <div class="wf-heading"><h3>Wireless history</h3><span class="muted">${clock(data.since)} → ${clock(data.now)}</span></div>
     ${totals.windows ? html`<div class="stats">
       ${stat("Reports", totals.windows, "With Wi-Fi data")}${stat("Weak samples", value(totals.weak_pct, "%"), "Below −75 dBm")}

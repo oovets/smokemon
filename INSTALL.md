@@ -233,6 +233,72 @@ with `journalctl -u smokemon-update.service`. To opt out, disable and stop
 `smokemon-update.timer`. Let any active update finish. The helper and units
 are maintained by the installer, independently of collector updates.
 
+## Adaptive Wi-Fi band selection
+
+On an enrolled Linux node, an optional systemd worker can compare 2.4 and
+5 GHz on the same store network. Each trial briefly interrupts Wi-Fi. Test
+one node first. Ordinary collector installs and dashboard updates leave
+radio control off. The worker uses a separately installed copy of the
+archive, with access to the supplicant through the service's supplementary
+`netdev` group. The collector keeps its existing permissions.
+
+The worker expects `smokemon-node.service`, systemd, `ip`, `flock`, and
+`wpa_cli` with control socket access for `netdev`. It needs two enabled
+`wpa_supplicant` profiles for the same SSID with matching key management,
+distinct priorities, no BSSID pin and a separate `freq_list` for each band.
+It only tests from the preferred profile. The supplicant handles fallback.
+Single profiles, NetworkManager-managed links and OpenWrt are outside this
+worker's scope. Use a numeric primary hub address with a reachable `/health`
+endpoint, the gateway and an external ping target. A driver that omits failed
+transmission counters cannot supply enough evidence for a trial.
+
+1. Build a reviewed archive with `bash scripts/build-pyz.sh`. Update the
+   collector and hub to 0.24 or later for visibility on **Wi-Fi**. Copy
+   `dist/smokemon.pyz`, `scripts/install-band.sh` and the two
+   `deploy/systemd/smokemon-band.*` files to the node, preserving the layout.
+2. Preview the local measurements as the collector account. The following
+   command uses the default enrolled node paths and intervals. The preview
+   reads SQLite only, so it does not check radio availability or cooldown.
+
+   ```bash
+   sudo -u smokemon-node env SMOKEMON_DB=/var/lib/smokemon-node/node.db \
+     SMOKEMON_NODE="$(sudo sed -n 's/^SMOKEMON_NODE=//p' /etc/smokemon-node.env)" \
+     /usr/bin/python3 -IB /usr/local/lib/smokemon-node.pyz band plan
+   ```
+
+3. From the directory containing the copied files, install or refresh the
+   worker. The timer evaluates local heartbeats approximately every two minutes.
+
+   ```bash
+   sudo bash scripts/install-band.sh dist/smokemon.pyz
+   systemctl status smokemon-band.timer
+   journalctl -u smokemon-band.service -n 25
+   ```
+
+The default window contains three consecutive five-minute reports on the same
+active radio, AP and route. Custom heartbeat intervals from 60 to 600 seconds
+use at least three reports spanning at least 15 minutes. A trial requires a
+degraded aggregate, including the latest report and at least two thirds of
+the reports. Typical triggers are at least 1% Internet loss with local loss
+or radio errors, or a median RTT of at least 80 ms with frequent late
+gateway replies or radio errors. Filtered gateways provide no loss evidence.
+Before switching, the node verifies hub contact and a fresh candidate with
+at least −75 dBm. It never saves credentials or disables the other profile.
+
+The worker allows 45 seconds for association and hub contact, excludes the
+changeover interval and compares another full window. It keeps a meaningful
+improvement in Internet loss, RTT or failures per 100 TX packets only if
+the other measurements remain within tolerance. A failed trial restores the
+original priorities. Recovery runs on service exit and before a new check,
+using a local ticket in `/var/lib/smokemon-band/`. A failed preflight waits
+one hour and a completed trial waits six hours before another trial.
+
+The Wi-Fi detail view shows the latest decision and comparison during the
+cooldown. To stop new trials, run `sudo systemctl disable --now smokemon-band.timer`.
+To interrupt an active trial and run its recovery, also stop
+`smokemon-band.service`. A successful choice remains in memory until the
+supplicant reloads its saved configuration or the node reboots.
+
 ## Fan-out to several hubs
 
 Set `SMOKEMON_HUB_URLS` to a semicolon-separated list of `/ingest` URLs. For

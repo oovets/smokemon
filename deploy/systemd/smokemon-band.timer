@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically evaluate adaptive Wi-Fi band selection
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=2min
+RandomizedDelaySec=15s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

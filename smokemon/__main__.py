@@ -19,6 +19,7 @@ install keeps working.
 import sys
 
 _DAEMONS = {
+    "band": ("smokemon.band", "main"),
     "invite": ("smokemon.enroll", "main"),
     "collect": ("smokemon.collect", "main"),
     "openwrt": ("smokemon.openwrt", "main"),

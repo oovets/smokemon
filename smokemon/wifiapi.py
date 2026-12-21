@@ -12,7 +12,7 @@ import statistics
 import time
 from collections import defaultdict, deque
 
-from . import hubapi, query
+from . import band_status, hubapi, query
 
 
 def _object(raw):
@@ -161,6 +161,8 @@ def _row(snapshot):
                freq_mhz=_number(w.get("freq_mhz"), 1, 100000), unstable=w.get("unstable") is True,
                reason=w["reason"][:80] if isinstance(w.get("reason"), str) else None)
     row["band"] = _band(row["freq_mhz"])
+    if not router and (adaptive := band_status.sanitize(w.get("adaptive"))):
+        row["adaptive"] = adaptive
     reasons = w.get("unstable_reasons")
     row["unstable_reasons"] = [s for s in ("swings", "disconnects", "retries", "failures")
                                if isinstance(reasons, list) and s in reasons]

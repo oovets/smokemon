@@ -26,7 +26,7 @@ import os
 import statistics
 import time
 
-from . import __version__, config, core, evidence, incidents, schema, signals
+from . import __version__, band_status, config, core, evidence, incidents, schema, signals
 
 _started_wall = time.time()
 _started_mono = time.monotonic()
@@ -114,6 +114,8 @@ def collect(conn) -> None:
     n_signals, sig_bytes = signals.stats()
     h = hostprobe.last()
     wireless = wifi.summary(_last_beat, mono)
+    if wireless and (adaptive := band_status.current(now)):
+        wireless["adaptive"] = adaptive
 
     schema.insert(conn, "heartbeats", [{
         "ts": now,

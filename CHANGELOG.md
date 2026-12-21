@@ -3,6 +3,9 @@
 ```text
 == unreleased ==
 
+- add optional adaptive wi-fi band selection for enrolled linux nodes with
+  paired 2.4 and 5 ghz profiles. compare loss, latency and failed transmissions,
+  recover interrupted trials and show decisions in the wi-fi dashboard.
 - learn which gateways ignore ping while forwarding traffic. keep the
   measured loss and distinguish changes in gateway behaviour, local
   degradation, upstream loss and outages in the dashboard and alerts.

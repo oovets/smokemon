@@ -44,9 +44,11 @@ def seed(db):
         rssi = -67 - (i // 12) % 4 * 3 - i % 4
         beat("till-01", "South", wifi(rssi, 72 + i % 9 * 6), age=i*300,
              gateway=i%4 if i%12==1 else 0, external=i%7 if i%11==1 else 0)
-    beat("till-01", "South", dict(wifi(-82), roams=1, disconnects=1, reconnects=1,
+    decision = dict(state="restored", reason="worse", ts=now - 15, source="5", target="2.4", until=now + 3600,
+                    before=dict(loss=3.5, rtt=22, failures=0.3), after=dict(loss=10.4, rtt=41, failures=2.1))
+    beat("till-01", "South", dict(wifi(-82), adaptive=decision, roams=1, disconnects=1, reconnects=1,
                                    events=events, unstable=True, unstable_reasons=["disconnects"]), gateway=8, external=10)
-    beat("till-02", "North", wifi(-54), external=30)
+    beat("till-02", "North", dict(wifi(-54), adaptive=dict(state="watching", reason="healthy", ts=now)), external=30)
     beat("standby", "North", wifi(-63), route="enp2s0", external=99)
     beat("wired", "South", None, route="eth0")
     beat("legacy", "North", None, route=None)
@@ -82,7 +84,7 @@ def check(page, base):
     assert ranks.all_inner_texts() == ["1. South", "2. North"]
     table = page.locator("#wifi-table")
     for finding in ("Weak reception", "upstream", "Wi-Fi standby", "Offline", "Client mean", "Ethernet", "Test <site>",
-                    "5 GHz · Traffic via enp2s0", "1 weak client"):
+                    "5 GHz · Traffic via enp2s0", "1 weak client", "Adaptive · Restored 5 GHz", "Adaptive · Monitoring"):
         assert finding in table.text_content(), finding
     assert "-91" not in table.inner_text() and "99%" not in table.inner_text()
     ranks.first.click()
@@ -96,7 +98,9 @@ def check(page, base):
     assert page.evaluate("window.scrollY === 0")
     assert detail.locator(".wf-plot").count() == 3
     assert detail.locator(".wf-timeline tbody tr").count() == 3
-    for part in ("35s", "9%", "reconnect", "AP-abcde12345", "roam", "disconnect", "1 reconnect"):
+    for part in ("35s", "9%", "reconnect", "AP-abcde12345", "roam", "disconnect", "1 reconnect",
+                 "Adaptive band selection", "Link quality fell during the trial.", "Next trial allowed",
+                 "Failures per 100 TX packets", "2.4 GHz", "10.4%", "22 ms"):
         assert part in detail.text_content(), part
     first = detail.locator(".wf-plot").first
     assert detail.locator(".wf-tick").evaluate_all("els => els.length === 9 && els.every(el => el.offsetHeight < 20)")
@@ -128,6 +132,7 @@ def check(page, base):
         assert not page.locator("#v-wifi img").count()
         if name == "router":
             assert "TX link" not in detail.inner_text()
+            assert "Adaptive band selection" not in detail.inner_text()
         if name == "shop&lab":
             assert "Standby" in detail.locator(".wf-timeline").inner_text() and "88%" not in detail.inner_text()
         if name == "":
