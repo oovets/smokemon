@@ -277,6 +277,9 @@ def _apply_sample(conn, act, prev: _Stored) -> bool:
 # persistent fault still needs to close, and a missing signal may come back.
 _TRANSITIONS = {
     "close": ("close", detect.COOLDOWN),
+    # A reclassified echo timeout must not make a subsequent real outage
+    # reopen this UID immediately, bypassing normal outage confirmation.
+    "reclassify": ("close", detect.OK),
     "stale": ("stale", detect.STALE),
     "expire": ("expired", detect.OK),
     "persist": ("persistent", detect.OPEN),
@@ -291,7 +294,7 @@ def _apply_transition(conn, act, prev: _Stored, local) -> None:
     _transition(conn, uid=prev.uid, transition=transition, act=act, worst=worst,
                 opened_ts=prev.opened_ts, duration_s=duration, n_samples=prev.n_written,
                 capture=local and prev.last_kept is not None)
-    if state == detect.COOLDOWN and prev.last_kept is not None and not conn.execute(
+    if transition == "close" and prev.last_kept is not None and not conn.execute(
             "SELECT 1 FROM incident_samples WHERE uid=? AND phase='post' LIMIT 1", (prev.uid,)).fetchone():
         _samples(conn, prev.uid, act, act.post, "post")
     if act.op == "expire":
@@ -354,9 +357,9 @@ def apply(conn, actions, *, local=True) -> int:
 
 
 def evaluate(conn, signal: str, entity: str = "", value: float | None = None,
-             wall: float | None = None, *, context=(), local=True) -> int:
+             wall: float | None = None, *, context=(), local=True, gateway_icmp=None) -> int:
     """Convenience for probes: feed a sample and persist whatever it triggers."""
-    actions = detect.evaluate(signal, entity, value, wall, context=context)
+    actions = detect.evaluate(signal, entity, value, wall, context=context, gateway_icmp=gateway_icmp)
     if actions and signal.startswith("ping.") and _ping_path:
         actions = [a if a.ping_path else a._replace(ping_path=_ping_path) for a in actions]
     return apply(conn, actions, local=local)

@@ -177,7 +177,7 @@ def test_an_explicit_gateway_is_first_hop(monkeypatch):
     assert config._resolve_targets(["gw", "example"]) == ["192.0.2.1", "example"]
     inc = dict(signal="ping.loss", entity="gw", state="ongoing", worst_value=100)
     assert (
-        analyze.diagnosis(inc, [dict(signal="ping.gateway_loss", value=100, entity="gw")])[0] == "Gateway unreachable"
+        analyze.diagnosis(inc, [dict(signal="ping.gateway_loss", value=100, entity="gw")])[0] == "No gateway ping reply"
     )
 
 

@@ -48,6 +48,21 @@ def test_repeated_loss_keeps_the_gaps_and_separates_latest_measurement_from_peak
     assert "External</b> 1% lost · 5% late" in html and "Gateway</b> 0% lost · 3% late" in html
 
 
+def test_filtered_gateway_trace_shows_external_peer_and_raw_loss():
+    incident = {
+        "signal": "ping.loss", "entity": "10.1.0.1", "unit": "%", "state": "closed", "path_issue": "filtered",
+        "opened_ts": 100, "ended_ts": 300, "samples": [], "worst_value": 100,
+        "transitions": [{"transition": "open", "ts": 100, "value": 100},
+                        {"transition": "close", "ts": 300, "value": 100}],
+        "context": [{"signal": "ping.gateway_loss", "entity": "10.1.0.1", "ts": 100, "value": 100},
+                    {"signal": "ping.loss", "entity": "1.1.1.1", "ts": 100, "value": 0}],
+    }
+    html = render(incident, {"ts": 500, "ping_gateway_icmp": "filtered", "ping_gateway_loss_pct": 100,
+                              "ping_loss_pct": 0, "ping_timeout_ms": 500})["html"]
+    assert "ICMP filtered / unsupported" in html and "100% unanswered" in html
+    assert "No echo" in html and "<b>1.1.1.1</b>" in html and "0% loss" in html
+
+
 def test_legacy_and_persistent_transitions_do_not_invent_new_measurements_or_timeouts():
     incident = {
         "signal": "ping.loss", "entity": "peer", "unit": "%", "state": "ongoing", "opened_ts": 100,

@@ -29,6 +29,7 @@ export function filterIncidents(list, text) {
   if (!q) return list;
   return list.filter(i => (i.node || "").toLowerCase().includes(q)
     || (i.site || "").toLowerCase().includes(q)
+    || (i.path_label || "").toLowerCase().includes(q)
     || (i.signal || "").toLowerCase().includes(q)
     || (i.entity || "").toLowerCase().includes(q));
 }
@@ -55,7 +56,8 @@ function IncidentsTable({ list, emptyText, filter }) {
         return html`<tr class="inc" key=${i.uid} onClick=${() => open(i.uid)}>
           <td><span class=${"dot sev" + i.severity_rank}></span>${clock(i.opened_ts)}</td>
           <td>${i.node}${count > 1 ? [" ", html`<span class="tag" title=${count + " incidents for this node in this list"}>${count}</span>`] : null}</td>
-          <td><a href=${"#incident=" + encodeURIComponent(i.uid)}>${i.signal}${i.entity ? [" ", html`<span class="muted">${i.entity}</span>`] : null}</a></td>
+          <td><a href=${"#incident=" + encodeURIComponent(i.uid)}>${i.signal}${i.entity ? [" ", html`<span class="muted">${i.entity}</span>`] : null}</a>
+            ${i.path_label ? html`<div class="muted">${i.path_label}</div>` : null}</td>
           <td>${value(i.worst_value, i.unit)}</td>
           <td>${dur(i.lasted_s)}</td>
           <td>${stateTag(i)}</td>

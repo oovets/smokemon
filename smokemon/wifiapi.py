@@ -118,6 +118,10 @@ def _diagnose(row):
         if {"retries", "failures"}.intersection(row["unstable_reasons"]):
             return "poor", "Frequent retries or failed transmissions. Check interference and channel load."
         return "poor", "Unstable signal. Check roaming and changes in radio coverage."
+    if row.get("gateway_icmp") == "filtered" and external is not None:
+        if external >= 5:
+            return "fair", "External loss. The gateway normally ignores ping. Check another external target."
+        return ("good" if rssi is not None and rssi >= -67 else "fair"), "ICMP filtered / unsupported. External traffic gets through."
     if _both_lossy(gateway, external):
         return "poor", "Loss to both gateway and target. Check Wi-Fi contention and the local network first."
     if rssi is None:
@@ -152,6 +156,7 @@ def _row(snapshot):
         state = "unknown"
     row = {k: snapshot[k] for k in ("node", "site", "liveness")}
     row.update(ts=h.get("ts"), mode=mode, state=state, ping_iface=route,
+               gateway_icmp=h.get("ping_gateway_icmp") if mode == "wifi" else None,
                iface=iface if isinstance(iface, str) else None, ap=_ap(w.get("ap")),
                freq_mhz=_number(w.get("freq_mhz"), 1, 100000), unstable=w.get("unstable") is True,
                reason=w["reason"][:80] if isinstance(w.get("reason"), str) else None)
@@ -183,12 +188,14 @@ def _pct(n, total):
 
 def _rank_sites(conn, since, now, snapshot):
     """Apply hub assignments to the full window, otherwise keep each reported site."""
-    if "wifi_json" not in query._heartbeat_cols(conn):
+    columns = query._heartbeat_cols(conn)
+    if "wifi_json" not in columns:
         return []
     groups = {}
-    sql = """SELECT node,site,ping_iface,wifi_json,ping_gateway_loss_pct,ping_loss_pct FROM heartbeats
-             WHERE ts BETWEEN ? AND ? AND wifi_json IS NOT NULL"""
-    for node, site, route, raw, gateway, external in conn.execute(sql, (since, now)):
+    icmp = "ping_gateway_icmp" if "ping_gateway_icmp" in columns else "NULL"
+    sql = f"""SELECT node,site,ping_iface,wifi_json,ping_gateway_loss_pct,ping_loss_pct,{icmp}
+              FROM heartbeats WHERE ts BETWEEN ? AND ? AND wifi_json IS NOT NULL"""
+    for node, site, route, raw, gateway, external, mode in conn.execute(sql, (since, now)):
         w = _object(raw)
         if _mode(w, route) != "wifi" or not _observed(w):
             continue
@@ -197,7 +204,7 @@ def _rank_sites(conn, since, now, snapshot):
         drops = _count(w.get("disconnects")) or 0
         affected = (disconnected or drops > 0 or w.get("unstable") is True
                     or (median is not None and median < -75)
-                    or (bool(route) and _both_lossy(gateway, external)))
+                    or (bool(route) and mode != "filtered" and _both_lossy(gateway, external)))
         if median is None and not affected:
             continue
         override = snapshot.get(node, {}).get("site_override")

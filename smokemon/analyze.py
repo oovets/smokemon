@@ -9,6 +9,7 @@ Guardrail: this module is hub-side and read-only. It is NEVER imported by collec
 ship / probes / adapters. Pure stdlib so it also runs unchanged on a node when someone
 wants a local report."""
 
+import ipaddress
 import statistics
 
 from . import config
@@ -163,11 +164,92 @@ def _dur(seconds: float) -> str:
     return f"{h}h{m:02d}m"
 
 
+PATH_FINDINGS = {
+    "filtered": ("ICMP filtered / unsupported",
+                 "The gateway did not answer ping while traffic got through. Keep monitoring the external target."),
+    "changed": ("Gateway stopped answering ping",
+                "This gateway previously replied. Check for an ICMP policy change and compare external reachability."),
+    "local": ("Local network degradation",
+              "Both first-hop and external probes lost packets. Compare the local link, Wi-Fi retries and nearby nodes."),
+    "upstream": ("Upstream connectivity issue",
+                 "The gateway responded. Check the uplink and compare a second external target before blaming the ISP."),
+    "external": ("External connectivity issue",
+                 "The gateway normally ignores ping. Check another external target and local link counters."),
+    "outage": ("Network outage",
+               "Gateway and external probes both went unanswered. Check link state, power and other nodes at the site."),
+    "ap": ("Access point issue",
+           "Multiple nodes on the same access point were affected. Check radio load, roaming and the AP uplink."),
+}
+
+
+def _external(target):
+    if target == "wan":  # OpenWrt
+        return True
+    try:
+        address = ipaddress.IPv4Address(str(target))
+        return address.is_global and not address.is_multicast
+    except ValueError:
+        return False
+
+
+def path_issue(inc, context):
+    """Compare the same probe cycle. A peak from later in the incident cannot establish an outage."""
+    if inc.get("state") == "unknown":
+        return None
+    if inc.get("ap_issue"):
+        return "ap"
+    if inc["signal"] not in ("ping.loss", "ping.loss_run") or not inc.get("ping_iface"):
+        return None
+    transitions = inc.get("transitions", ())
+    if any(t["transition"] == "reopen" for t in transitions):
+        return None
+    opening = next((t for t in transitions if t["transition"] == "open"), {})
+    stamp = opening.get("ts")
+    points = [p for p in context if (stamp is None or p.get("ts", stamp) == stamp)
+              and isinstance(p.get("value"), (float, int)) and 0 <= p["value"] <= 100]
+    gateway = next((p for p in points if p["signal"] == "ping.gateway_loss"), None)
+    if not gateway or not gateway.get("entity") or inc.get("ping_gateway") != gateway["entity"]:
+        return None
+    gw = gateway["value"]
+    target = inc.get("entity")
+    peers = [p["value"] for p in points if p["signal"] == "ping.loss" and
+             p["entity"] != gateway["entity"] and _external(p["entity"])]
+    if target != gateway["entity"]:
+        if not _external(target):
+            return None
+        loss = opening.get("value")
+        if not isinstance(loss, (int, float)) or not 0 <= loss <= 100:
+            return None
+        peers.append(loss)
+    if not peers:
+        return None
+    markers = {p["signal"] for p in points if p.get("entity") == gateway["entity"] and p["value"] == 1}
+    if "ping.gateway_unverified" in markers:
+        return None
+    if gw == 100 and min(peers) == 100:
+        return "outage"
+    if gw == 100 and target == gateway["entity"] and min(peers) <= 10:
+        return "changed" if "ping.gateway_changed" in markers else "filtered"
+    if "ping.gateway_filtered" in markers:
+        return "external" if target != gateway["entity"] else None
+    if gw >= 5 and min(peers) >= 5:
+        return "local"
+    if gw < 5 and min(peers) >= 5 and not any(p["signal"] == "ping.hop_loss" for p in points):
+        return "upstream"
+    return None
+
+
 def diagnosis(inc, context, snapshots=()):
     """Recommend a check only from observations captured with the incident."""
     sig = inc["signal"]
     if inc["state"] == "unknown":
         return ("No recovery confirmed", "Check the last heartbeat and probe availability before assuming recovery.")
+    issue = inc.get("path_issue") or path_issue(inc, context)
+    if issue in PATH_FINDINGS:
+        finding, step = PATH_FINDINGS[issue]
+        if issue == "ap":
+            step = f"{inc['ap_issue']} · {', '.join(inc['ap_nodes'])}. {step}"
+        return finding, step
     if sig.startswith("ping."):
         gateway = next((p for p in context if p["signal"] == "ping.gateway_loss"), None)
         first = next((s for s in snapshots if s["transition"] == "open"), {})
@@ -196,7 +278,7 @@ def diagnosis(inc, context, snapshots=()):
                     "Check each opening separately. The first gateway sample only describes the first burst.")
         if gateway and gateway["entity"] == inc.get("entity"):
             if gateway["value"] == 100:
-                return ("Gateway unreachable", "Compare neighbours on this LAN, then check link and power.")
+                return ("No gateway ping reply", "Check an external target on this interface before assuming an outage.")
             return ("Gateway performance degraded", "Check latency, packet loss and the local link.")
         # The hop past the gateway (opt-in "hop" target) splits "beyond the gateway" in two.
         hop = next((p for p in context if p["signal"] == "ping.hop_loss" and p["value"] is not None), None)
@@ -229,7 +311,7 @@ def diagnosis(inc, context, snapshots=()):
                         "Verify that both checks used the same interface and check the reply timeout.")
             return ("Gateway responded at onset", "Compare late replies and test another target on this interface.")
         if gateway and gateway["value"] == 100:
-            return ("Gateway also unreachable", "Compare neighbours on this LAN, then check link and power.")
+            return ("No gateway ping reply", "Check an external target on this interface before assuming an outage.")
         return ("Network disturbance", "Check gateway reachability, link errors and another target.")
     if sig.startswith("disk."):
         return ("Storage pressure", "Check free space, inodes and recent file growth on this mount.")
@@ -253,30 +335,38 @@ def problems(rows, window_s=120):
     partitions = {}
     losses = {}
     groups = []
-    for inc in sorted(rows, key=lambda x: (x["opened_ts"], x["uid"])):
+    def onset(row):
+        if row.get("ap_issue"):
+            return next((t["ts"] for t in reversed(row.get("transitions", ())) if t["transition"] == "reopen"),
+                        row.get("ap_since", row["opened_ts"]))
+        return row["opened_ts"]
+
+    for inc in sorted(rows, key=lambda x: (onset(x), x["uid"])):
         site = inc.get("site")
         node = inc["node"]
         target = inc.get("entity")
         network = inc["signal"].startswith("ping.")
         keys = []
-        if network:
+        if inc.get("ap_issue") and site:
+            keys.append(("ap", site, inc["ap_issue"], tuple(inc.get("ap_nodes", ())), inc["state"]))
+        elif network:
             keys.append(("node", node, inc["state"]))
             if site and target:
                 keys.append(("site", site, target, inc["state"]))
         group = next(
-            (partitions[k] for k in keys if k in partitions and inc["opened_ts"] - partitions[k]["start"] <= window_s),
+            (partitions[k] for k in keys if k in partitions and onset(inc) - partitions[k]["start"] <= window_s),
             None,
         )
         # A partial loss can escalate into total loss much later. As long as
         # both rules are active on that target they describe the same outage.
         is_loss = inc["signal"] in ("ping.loss", "ping.loss_run") and inc["state"] == "ongoing"
         if is_loss:
-            group = losses.get((node, target), group)
+            group = losses.get((node, target, inc.get("ap_issue")), group)
         if group is None:
-            group = {"start": inc["opened_ts"], "members": []}
+            group = {"start": onset(inc), "members": []}
             groups.append(group)
         if is_loss:
-            losses[(node, target)] = group
+            losses[(node, target, inc.get("ap_issue"))] = group
         for k in keys:
             partitions[k] = group
         group["members"].append(inc)

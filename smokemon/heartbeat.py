@@ -59,6 +59,7 @@ def _ping_summary(since: float) -> dict:
     for key, values in groups.items():
         aggregate = statistics.median if key == "ping_rtt_ms" else statistics.fmean
         summary[key] = round(aggregate(values), 2) if values else None
+    summary["ping_gateway_icmp"] = ping.gateway_icmp() if summary["ping_gateway_loss_pct"] is not None else None
     summary.update(ping.hop_summary(since))
     return summary
 

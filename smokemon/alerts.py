@@ -219,6 +219,8 @@ def render(firing: list[dict], resolved: list[dict]) -> tuple[str | None, str | 
         worst = max(firing, key=lambda a: a["severity"])
         severity = ("", "Info", "Warning", "Error", "Critical")[worst["severity"]]
         what = {"contact": "Lost contact", "coverage": "Missing checks"}.get(worst["kind"], worst["kind"])
+        if worst.get("path_issue") in analyze.PATH_FINDINGS:
+            what = analyze.PATH_FINDINGS[worst["path_issue"]][0]
         where = worst.get("site") or worst["node"]
         title = f"{severity} · {where} · {what}"
         if len(groups) > 1:

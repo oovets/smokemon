@@ -175,6 +175,10 @@ def summary(since: float, mono: float) -> dict | None:
     counts = _counts([r.event for r in interval if r.event and r.event["active"] == last.active
                       and r.link.get("iface") == last.link.get("iface")])
     result = {k: link.get(k) for k in ("state", "iface", "ap", "freq_mhz", "rssi", "tx_mbps", "noise_dbm")}
+    if (last.active is True and link.get("ap_group") and link["state"] == "connected" and not counts["roams"]
+            and all(not r.link.get("ap") or r.link["ap"] == link.get("ap") for r in rows)):
+        # An interval containing a roam cannot place a fault on one radio.
+        result["ap_group"] = link["ap_group"]
     totals = _counts(events)
     if totals != counts:
         result["event_totals"] = totals

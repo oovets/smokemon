@@ -3,6 +3,11 @@
 ```text
 == unreleased ==
 
+- learn which gateways ignore ping while forwarding traffic. keep the
+  measured loss and distinguish changes in gateway behaviour, local
+  degradation, upstream loss and outages in the dashboard and alerts.
+- flag overlapping incidents on the same store access point using
+  site-specific identifiers. raw radio addresses stay on the node.
 - plan a clean fleet migration with read-only checks, site matching and
   resumable retirement and enrollment. new installs use smokemon-node.
 - limit dashboard installation codes to approved devices with

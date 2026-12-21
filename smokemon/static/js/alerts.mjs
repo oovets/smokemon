@@ -57,7 +57,8 @@ export function AlertsSection({ on, data, fleet, routing, onDone }) {
         <tbody>${data.alerts.map(r => {
           const [label, tone, why] = STATUS[r.status] || [r.status, "", ""];
           // Incident alerts are keyed by uid; node health alerts by "silent:<node>" or "coverage:<node>".
-          const what = ["contact", "coverage"].includes(r.kind) ? r.detail : [r.kind, r.label === "-" ? "" : r.label].join(" ").trim();
+          const what = ["contact", "coverage"].includes(r.kind) || (r.detail && r.kind.startsWith("ping.")) || r.detail?.startsWith("Access point issue")
+            ? r.detail : [r.kind, r.label === "-" ? "" : r.label].join(" ").trim();
           return html`<tr key=${r.key}><td>${clock(r.first_ts)}</td><td>${tag(SEVERITY[r.severity] || r.severity,
             r.severity >= 3 ? "err" : r.severity === 2 ? "warn" : "")}</td>
             <td>${link("node", r.node)}</td>

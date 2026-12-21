@@ -79,7 +79,7 @@ function Problem({ p, now }) {
       <span class="muted">since ${clock(p.start)}</span>
       ${ack ? tag(ack + " acknowledged", "ack") : null}</div>
     <div class="body">
-      <h3>${p.finding}</h3>
+      <h3 class=${p.path_issue === "upstream" ? "warn" : ["ap", "outage", "local"].includes(p.path_issue) ? "bad" : ""}>${p.finding}</h3>
       <p class="mono">${root.signal} ${root.entity} · ${value(p.worst_value, p.unit)} worst · last change ${clock(p.last_ts)}</p>
       ${p.members.length > 1 ? html`<h4>${p.members.length} related incidents</h4>
         <ul class="members">${p.members.map(m => html`<li key=${m.uid}>
@@ -100,6 +100,7 @@ function Problem({ p, now }) {
 export function OverviewSection({ on, overview, fleet, onInvite, replay }) {
   const o = overview;
   const uncertain = uncertainNodes(fleet);
+  const filtered = fleet.filter(n => n.liveness === "live" && n.heartbeat?.ping_gateway_icmp === "filtered");
   const problems = o ? o.problems : [];
   const empty = !fleet.length ? "Waiting for the first node. Run smoke doctor on the node." : uncertain.length ?
     "No confirmed open incidents. Check the gaps in monitoring above." : "No open incidents on reporting nodes.";
@@ -115,6 +116,12 @@ export function OverviewSection({ on, overview, fleet, onInvite, replay }) {
     <div id="coverage">${o ? bySite(uncertain).map(([site, nodes]) => html`<div class="notice">
       <strong>${site || "Unassigned"} · ${nodes.length} with limited visibility</strong>
       ${nodes.map(n => html`<div>${link("node", n.node)} · ${coverage(n)}</div>`)}</div>`) : null}</div>
+    ${filtered.length ? html`<details class="gateway-note">
+      <summary>Gateway ping filtered or unsupported · ${filtered.length} ${filtered.length === 1 ? "node" : "nodes"}</summary>
+      <p>External traffic still gets through. External loss and outages remain monitored.</p>
+      ${filtered.map(n => html`<div key=${n.node}>${link("node", n.node)} · ${n.site || "Unassigned"} ·
+        ${n.heartbeat.ping_gateway} · external loss ${value(n.heartbeat.ping_loss_pct, "%")}</div>`)}
+    </details>` : null}
     <h2 class="panel-title">Problems</h2>
     <div id="issues" class="stack">${o ? [
       problems.length ? problems.map(p => html`<${Problem} key=${p.uid} p=${p} now=${o.until} />`) : html`<div class="empty">${empty}</div>`,

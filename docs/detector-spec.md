@@ -198,6 +198,23 @@ Notes on specific rules:
   can occur per packet. These counts describe the radio link and can increase even
   when the signal is strong. The incident clears after 60 seconds of stable observations.
 
+### Gateway echo support
+
+Linux compares a complete gateway burst with a complete public IPv4 check
+in the same cycle. The route to that target must still use the same
+interface and gateway. A silent gateway with at most 10% external loss
+enters learning. Three consecutive qualifying bursts establish filtering.
+If the gateway previously replied, the change must also persist for 30
+minutes. A reply restores responsive status immediately. The node retains
+up to 16 profiles keyed by node, interface and gateway. Restarting or
+switching paths discards unfinished learning.
+
+Learning holds new gateway loss alarms. Confirmed filtering closes existing
+ones after the normal clear hold, with a reason and the original measured
+loss. A learned filter requires a current external reply to suppress gateway
+loss. Missing evidence or total external loss restores normal evaluation.
+External loss rules, raw measurements and latency checks remain active.
+
 ### Application checks
 
 Set `SMOKEMON_APP_CHECKS_FILE` to a local JSON file containing 1–16 checks with
@@ -376,7 +393,7 @@ Evidence per incident, by phase:
 | `pre` | `ring.before(onset_mono, …)` — samples strictly older than the moment the breach **started** | ≤ `INCIDENT_PRE_SAMPLES` = 6 |
 | `during` | the onset head at native cadence, then an exponential ladder | ≤ `INCIDENT_DURING_MAX` = 24 |
 | `post` | `ring.tail(…)` at first close | ≤ `INCIDENT_POST_SAMPLES` = 3 |
-| `context` | same-cycle gateway, peer and late-reply comparisons at first ping opening | ≤ 4 |
+| `context` | same-cycle gateway, peer and late-reply comparisons plus an optional gateway flag at first ping opening | ≤ 5 |
 
 The `pre` cutoff is the moment the breach *started*, not the moment it was confirmed. The
 samples in between are already anomalous, and labelling them baseline would put the anomaly
@@ -394,11 +411,13 @@ then:  +60s  +120s  +240s  +480s  +960s  +1920s  +3600s  +3600s  …  (capped)
 ```
 
 The default limit is **6 + 24 + 3 = 33 samples of the affected signal**.
-A ping incident can also hold up to four same-cycle comparisons, for a total of
-37 evidence rows. Gateway comparisons use `ping.gateway_loss` and
-`ping.gateway_late`. Other readings use `ping.loss` or `ping.late`.
-Values are percentages and each entity is the
-configured target. No extra probes run to create these comparisons.
+A ping incident can also hold up to four same-cycle comparisons and one
+gateway flag, for a total of 38 evidence rows. Gateway comparisons use
+`ping.gateway_loss` and `ping.gateway_late`. Other readings use `ping.loss`
+or `ping.late`. Measurements are percentages for the configured target.
+The optional `ping.gateway_filtered`, `ping.gateway_changed` or
+`ping.gateway_unverified` flag has value 1. No extra probes run to create
+these comparisons.
 
 Each uid has one shared evidence budget across reopens. The first opening
 captures prehistory and context. Each new onset consumes remaining `during`

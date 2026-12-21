@@ -86,6 +86,13 @@ flagging even where the trade-off is documented.
   30 minutes to find the first router past its gateway, and pings that router with the
   other targets. Leave `hop` out of SMOKEMON_TARGETS to send nothing to routers beyond the LAN.
 
+- an enrolled Wi-Fi node with a single hub can request a site-specific
+  key in its authenticated upload response over HTTPS, Tailscale or
+  loopback. the node keeps this key in memory and uses it to label the
+  active access point. peers assigned to the same site can match labels
+  against known radio addresses. treat labels as pseudonyms and keep
+  upload responses out of logs. changing the hub secret changes the labels.
+
 - subprocess arguments come from env-vars (SMOKEMON_TARGETS). argv lists are passed without
   shell=True, but an operator who sets a malicious env-var already has shell access to the
   box. treat the environment and application checks file as trusted.

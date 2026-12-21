@@ -21,7 +21,7 @@ import html
 import re
 import time
 
-from . import analyze, config, current, evidence, query, sites, triage
+from . import analyze, apissues, config, current, evidence, query, sites, triage
 
 # Heartbeat multiples rather than absolute seconds: the node carries its own interval in the
 # row, so a node deliberately running a slower heartbeat is not declared dead by a hub-side
@@ -189,6 +189,44 @@ def _seen_by(conn, node, now):
                for table in ("incidents", "ext_events"))
 
 
+def _network_findings(conn, rows, snapshot, now):
+    """Use indexed context batches. One path verdict serves the UI and notification routes."""
+    candidates = [i for i in rows if i["signal"].startswith(("ping.loss", "wifi.")) and i["state"] != "unknown"]
+    if not candidates:
+        return
+    apissues.annotate(conn, candidates, now)
+    contexts = {(i["node"], i["uid"]): [] for i in candidates if i["signal"].startswith("ping.loss")}
+    uids = [uid for _, uid in contexts]
+    for pos in range(0, len(uids), 400):
+        batch = uids[pos:pos + 400]
+        marks = ",".join("?" for _ in batch)
+        for node, uid, ts, signal, entity, value in conn.execute(
+                f"SELECT node,uid,ts,signal,entity,value FROM incident_samples WHERE uid IN ({marks}) "
+                "AND phase='context' AND ts<=?", [*batch, now]):
+            if (node, uid) in contexts:
+                contexts[node, uid].append(dict(ts=ts, signal=signal, entity=entity, value=value))
+    for inc in candidates:
+        if inc.get("ap_issue"):
+            inc["ap_since"] = next((t["ts"] for t in reversed(inc["transitions"]) if t["transition"] == "reopen"),
+                                   inc["opened_ts"])
+        ctx = contexts.get((inc["node"], inc["uid"]), ())
+        issue = analyze.path_issue(inc, ctx)
+        if not issue and inc["signal"].startswith("ping.loss") and inc["state"] == "ongoing":
+            # Only the initial opening carries context. A reopened incident
+            # can still show current joint loss on a fresh matching path.
+            h = snapshot.get(inc["node"], {}).get("heartbeat") or {}
+            last = inc["transitions"][-1]
+            if (last["ts"] <= h.get("ts", 0) <= now and now - h["ts"] <= (h.get("interval_s") or 300) + 60
+                    and inc.get("ping_iface") and inc["ping_iface"] == h.get("ping_iface")
+                    and inc.get("ping_gateway") and inc["ping_gateway"] == h.get("ping_gateway")
+                    and h.get("ping_gateway_icmp") == "responsive"
+                    and (h.get("ping_gateway_loss_pct") or 0) >= 5 and (h.get("ping_loss_pct") or 0) >= 5):
+                issue = "local"
+        if issue:
+            inc["path_issue"] = issue
+            inc["path_label"] = analyze.PATH_FINDINGS[issue][0]
+
+
 def fleet(conn, now: float | None = None, replay: bool = False) -> list[dict]:
     now = time.time() if now is None else now
     snapshot = _snapshot(conn, now, replay)
@@ -230,6 +268,7 @@ def incidents_feed(
     snapshot = _snapshot(conn, now, replay)
     rows = _selected(conn, since, now, node, scope, limit + 1, min_severity, offset)
     out = [_decorate(i, snapshot) for i in rows[:limit]]
+    _network_findings(conn, out, snapshot, now)
     counts = {"total": len(out), "ongoing": 0, "unknown": 0, "closed": 0}
     has_notes = triage.enabled(conn)
     for inc in out:
@@ -262,7 +301,7 @@ def overview(conn, now=None, replay=False):
             samples = [s for s in samples if s["ts"] <= now]
         context = [s for s in samples if s["phase"] == "context"]
         finding, step = analyze.diagnosis(root, context)
-        if len(group["nodes"]) > 1 and root["state"] == "ongoing":
+        if len(group["nodes"]) > 1 and root["state"] == "ongoing" and not root.get("path_issue"):
             finding = "Multiple nodes affected at this site"
             step = "Compare shared targets and check the site uplink before servicing individual nodes."
         groups.append(
@@ -276,6 +315,8 @@ def overview(conn, now=None, replay=False):
                 "worst_value": root["worst_value"],
                 "finding": finding,
                 "step": step,
+                "path_issue": root.get("path_issue"),
+                "ap_issue": root.get("ap_issue"),
                 "state": root["state"],
                 "severity": root["severity"],
                 # Per symptom: enough to show which one started first and how far each went.
@@ -325,7 +366,19 @@ def incident_detail(conn, uid: str, now: float | None = None, *, replay=False) -
     found = query.load_incidents(conn, 0, now, uid=uid)
     if not found:
         return None
-    inc = _decorate(found[0], _snapshot(conn, now, replay=replay))
+    snapshot = _snapshot(conn, now, replay=replay)
+    inc = _decorate(found[0], snapshot)
+    if inc["signal"].startswith(("ping.loss", "wifi.")):
+        related = [inc]
+        if inc.get("site") and inc["state"] != "unknown":
+            # Include peers even when opening a single node or a deep link.
+            start = inc["opened_ts"] - 120
+            end = min(now, (inc["ended_ts"] or now) + 120)
+            peers = (_selected(conn, 0, now, scope="active") if inc["state"] == "ongoing"
+                     else query.load_incidents(conn, start, end))
+            related.extend(_decorate(p, snapshot) for p in peers if p["node"] != inc["node"]
+                           and snapshot.get(p["node"], {}).get("site") == inc["site"])
+        _network_findings(conn, related, snapshot, now)
     inc["acknowledged"] = triage.acknowledged(conn, uid)
     inc["notes"] = triage.notes(conn, uid)
     samples = query.load_incident_samples(conn, uid, inc["node"])
@@ -342,9 +395,10 @@ def incident_detail(conn, uid: str, now: float | None = None, *, replay=False) -
             (uid, inc["node"], now),
         )
     ]
-    context = phases.get("context", [])
+    context = [p for p in phases.get("context", [])
+               if p["signal"] not in ("ping.gateway_filtered", "ping.gateway_changed", "ping.gateway_unverified")]
     snapshots = evidence.detail(conn, inc["node"], uid, now)
-    finding, step = analyze.diagnosis(inc, context, snapshots)
+    finding, step = analyze.diagnosis(inc, phases.get("context", ()), snapshots)
     events = [
         {"ts": t, "source": source, "event": event, "detail": text}
         for t, source, event, text in _rows(
@@ -404,19 +458,23 @@ def open_incident_alerts(conn, now: float | None = None) -> dict[str, dict]:
     now = time.time() if now is None else now
     snapshot = _snapshot(conn,now)
     out = {}
-    for inc in _selected(conn,0,now,scope="active"):
-        _decorate(inc,snapshot)
+    active = [_decorate(i, snapshot) for i in _selected(conn, 0, now, scope="active")]
+    _network_findings(conn, active, snapshot, now)
+    for inc in active:
         if inc["state"] != "ongoing":
             continue
         where = f"{inc['signal']}/{inc['entity']}" if inc["entity"] else inc["signal"]
         detail = f"{where} for {analyze._dur(now - inc['opened_ts'])}"
         if inc["worst_value"] is not None:
             detail += f", worst {inc['worst_value']:g}{inc['unit']}"
+        if inc.get("path_label"):
+            detail = inc["path_label"] + " · " + detail
         out[inc["uid"]] = {"key": inc["uid"], "node": inc["node"], "kind": inc["signal"],
                            "label": inc["entity"] or "-", "severity": _rank(inc["severity"]),
                            "worst_value": inc["worst_value"], "threshold": inc["threshold"],
                            "detail": detail, "site":inc["site"], "opened_ts":inc["opened_ts"],
-                           "suppressed":bool(inc["maintenance_until"] or triage.acknowledged(conn,inc["uid"]))}
+                           "suppressed":bool(inc["maintenance_until"] or triage.acknowledged(conn,inc["uid"])),
+                           **{key: inc[key] for key in ("path_issue", "ap_issue", "ap_nodes", "ap_since") if key in inc}}
     return out
 
 

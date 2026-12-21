@@ -64,6 +64,7 @@ Open **Wi-Fi** or press `g w`. The table ranks stores by the share of observed
 active Wi-Fi intervals affected in the last 24 hours. An interval counts
 once if the median signal is below −75 dBm, the link disconnected, the
 instability rule fired, or both gateway and external loss reached 5%.
+The last check excludes gateways known to ignore ping.
 The **Weak samples** column counts individual readings below −75 dBm.
 Check the number of intervals before comparing a recent installation with
 a full day of measurements. A silent node has unknown current quality.
@@ -80,12 +81,39 @@ upstream. A gateway may also limit ICMP replies. These are diagnostic hints.
 
 Linux samples passively every ten seconds and records one summary with each
 heartbeat, normally every five minutes. Events shorter than one sample
-interval can be missed. AP labels are local to the node. Network names
+interval can be missed. Roaming labels are local to the node. Network names
 and raw AP addresses stay on the node. Reports include up to 12 recent
 transitions each and the timeline shows the latest 100. During an outage
 completed summaries queue locally for delivery after reconnection. Unsaved
 samples can be lost when the agent restarts. A gap means missing evidence.
 The [detector specification](detector-spec.md) describes the alarm rules.
+
+### Interpreting gateway and access point alarms
+
+Open **Overview** to see which gateways ignore ping. Expand **Gateway ping
+filtered or unsupported** to inspect the nodes. A node card can show 100%
+unanswered gateway pings while the external target is reachable. Linux
+nodes learn this behaviour per interface and gateway. If a gateway used to
+answer, the node treats new silence as a change for at least 30 minutes.
+External checks keep running throughout.
+
+Open the incident to compare measurements taken together. Loss on both
+hops suggests a local problem. Loss beyond a responsive gateway points
+upstream. If neither replies, check for an outage. A normally silent
+gateway gives little evidence about where external packet loss began.
+The OpenWrt sender measures WAN reachability and does not learn a Linux
+gateway profile.
+
+**Access point issue** means at least two affected nodes shared a site,
+gateway and active Wi-Fi access point. Their incidents overlap and began
+within two minutes. Weak signal alone is insufficient. Check the radio
+and its uplink before attributing the problem to the AP itself.
+
+Linux nodes enrolled with one hub over HTTPS, Tailscale or loopback can
+report a second AP identifier scoped to the assigned site. It becomes
+available after a successful upload. The hub cannot group earlier readings
+by their node-local labels or correlate unassigned sites. Network names
+and raw radio addresses remain on the device.
 
 ### Reading the results
 

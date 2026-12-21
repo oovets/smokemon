@@ -114,19 +114,23 @@ export function routeTrace(i) {
   if (!gateway) return null;
   const hop = ctx("ping.hop_loss");
   const opened = i.transitions.find(t => t.transition === "open" && Number.isFinite(t.value));
-  const target = opened ? opened.value : i.worst_value;
+  const peer = i.entity === gateway.entity ? ctx("ping.loss") : null;
+  const target = peer ? peer.value : opened?.value;
+  const filtered = i.path_issue === "filtered" || i.path_issue === "external";
   const tone = v => v == null ? "unknown" : v === 0 ? "ok" : "bad";
   const stops = [
     {name: i.node, sub: "this node", v: 0, self: true},
-    {name: "gateway", sub: gateway.entity, v: gateway.value},
+    {name: "gateway", sub: gateway.entity, v: gateway.value, filtered},
     {name: "ISP edge", sub: hop ? hop.entity : "not measured", v: hop ? hop.value : null},
-    {name: i.entity, sub: "target", v: target},
+    {name: peer?.entity || (i.entity === gateway.entity ? "external" : i.entity),
+      sub: i.entity === gateway.entity && !peer ? "not measured" : "target",
+      v: i.entity === gateway.entity && !peer ? null : target},
   ];
   return html`<div class="route" role="img" aria-label=${"Loss at first opening: " + stops.slice(1).map(s => s.name + " " + (s.v == null ? "not measured" : value(s.v, "%"))).join(", ")}>
-    <h4>Where it breaks · at first opening</h4>
+    <h4>Ping responses at first opening</h4>
     <ol>${stops.map((s, j) => [
-      j ? html`<li class=${"link " + tone(s.v)} aria-hidden="true"><span>${s.v == null ? "—" : value(s.v, "%") + " loss"}</span></li>` : null,
-      html`<li class=${"stop " + (s.self ? "ok" : tone(s.v))}><span class="ring"><i></i></span><b>${s.name}</b><small>${s.sub}</small></li>`])}</ol>
+      j ? html`<li class=${"link " + (s.filtered ? "unknown" : tone(s.v))} aria-hidden="true"><span>${s.filtered ? "No echo" : s.v == null ? "—" : value(s.v, "%") + " loss"}</span></li>` : null,
+      html`<li class=${"stop " + (s.self ? "ok" : s.filtered ? "unknown" : tone(s.v))}><span class="ring"><i></i></span><b>${s.name}</b><small>${s.sub}</small></li>`])}</ol>
     ${hop ? null : html`<p class="muted">Add <code>hop</code> to SMOKEMON_TARGETS on the node to also measure the first router past the gateway.</p>`}
   </div>`;
 }

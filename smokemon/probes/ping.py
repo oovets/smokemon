@@ -12,6 +12,7 @@ import subprocess
 import time
 
 from .. import config, events, incidents, ping_path, signals
+from .gateway import Gateway
 
 # Same-cycle comparisons only. Prioritize gateway and affected-target
 # measurements over additional peers. Never run another probe.
@@ -19,6 +20,8 @@ CONTEXT_MAX = 4
 
 _path = ping_path.Path(None, None, ())
 _path_since = 0.0
+_gateway = Gateway()
+_icmp = None
 # The hop past the gateway is measured for comparison only: routers often answer pings to
 # themselves late or not at all, so it never opens incidents of its own. Its runs are kept
 # here (monotonic ts, loss, median RTT) for the heartbeat summary.
@@ -47,6 +50,11 @@ def last_targets() -> tuple[str, ...]:
 def path_since() -> float:
     """Monotonic lower bound for summaries of the current path."""
     return _path_since
+
+
+def gateway_icmp() -> str | None:
+    """Classification of the latest burst on the current interface."""
+    return _icmp
 
 
 def _run_fping() -> dict[str, list[float | None]]:
@@ -144,7 +152,8 @@ def _build_run(ts: float, target: str, samples: list[float | None]) -> tuple[dic
 
 
 def collect(conn) -> None:
-    global _path, _path_since
+    global _path, _path_since, _gateway, _icmp
+    _icmp = None
     ts = time.time()
     path = ping_path.resolve()
     gateway = path.gateway
@@ -158,6 +167,7 @@ def collect(conn) -> None:
             for name in ("ping.loss", "ping.loss_run", "ping.rtt_med", "ping.late"):
                 incidents.evaluate(conn, name, target, None, ts)
         _path = path
+        _gateway = Gateway()
         _hop_runs.clear()
     if not path.targets and not path.missing_gateway:
         return
@@ -181,6 +191,7 @@ def collect(conn) -> None:
     hop = path.hop
     targets = sorted(path.targets, key=lambda t: (t != gateway, t != hop))
     runs = [(t, _build_run(ts, t, results.get(t, []))[0]) for t in targets]
+    _icmp = _gateway.observe(conn, path, runs, ts)
     loss_name = {gateway: "ping.gateway_loss", hop: "ping.hop_loss"}
     measured = [(loss_name.get(t, "ping.loss"), t, run["loss_pct"])
                 for t, run in runs if run["loss_pct"] is not None][:CONTEXT_MAX + 1]
@@ -203,9 +214,14 @@ def collect(conn) -> None:
         # Keep the two outcomes side by side even when one has no incident.
         late = run["late_pct"]
         loss_context = ([("ping.late", target, late)] + context)[:CONTEXT_MAX] if run["recv"] else context
+        # A single metadata flag may follow the four measurements. Never
+        # replace actual first-hop or external samples with inferred state.
+        if _gateway.marker:
+            loss_context = loss_context + [("ping.gateway_" + _gateway.marker, gateway, 1.0)]
         own_loss = [("ping.loss", target, loss)] if target != gateway and loss is not None else []
         late_context = (gateway_late + own_loss + context)[:CONTEXT_MAX]
-        incidents.evaluate(conn, "ping.loss", target, loss, ts, context=loss_context)
-        incidents.evaluate(conn, "ping.loss_run", target, loss, ts, context=loss_context)
+        mode = _icmp if target == gateway else None
+        incidents.evaluate(conn, "ping.loss", target, loss, ts, context=loss_context, gateway_icmp=mode)
+        incidents.evaluate(conn, "ping.loss_run", target, loss, ts, context=loss_context, gateway_icmp=mode)
         incidents.evaluate(conn, "ping.rtt_med", target, run["rtt_median"], ts, context=context)
         incidents.evaluate(conn, "ping.late", target, late, ts, context=late_context)

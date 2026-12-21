@@ -16,6 +16,7 @@ from .. import config
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 _SKIP = ("lo", "veth", "docker", "br-", "virbr", "vnet", "tap")
 _IW = shutil.which("iw")  # cached at import: the binary path does not move at runtime
+_group_key: tuple[tuple[str, str], bytes] | None = None
 
 
 def detect_tailscale_iface() -> str | None:
@@ -156,6 +157,25 @@ def _ap_label(address: str) -> str:
     return "AP-" + hmac.digest(_machine_key(), data, "sha256").hex()[:10].upper()
 
 
+def accept_ap_key(destination, key):
+    """Keep the per-site key only in RAM, tied to this single enrolled destination."""
+    global _group_key
+    valid = (len(config.HUBS) == 1 and config.HUBS[0] == destination
+             and isinstance(key, str) and re.fullmatch(r"[a-fA-F0-9]{64}", key))
+    _group_key = (destination, bytes.fromhex(key)) if valid else None
+
+
+def _ap_group(address):
+    current = _group_key
+    if current is None or len(config.HUBS) != 1 or config.HUBS[0] != current[0]:
+        return None
+    # Never group placeholder, broadcast or multicast BSSIDs.
+    if address == "00:00:00:00:00:00" or int(address[:2], 16) & 1:
+        return None
+    data = b"smokemon/ap-group/v1\0" + address.lower().encode("ascii")
+    return "AP-" + hmac.digest(current[1], data, "sha256").hex()[:20].upper()
+
+
 def _iw(iface: str, *args: str, deadline: float) -> tuple[str, str | None]:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -214,7 +234,7 @@ def _link(iface: str, deadline: float) -> dict:
                     if s[:17].lower() == address.lower() and s[17:18].isspace()), "")
     fields = out + "\n" + station
     return {
-        "state": "connected", "iface": iface, "ap": _ap_label(address),
+        "state": "connected", "iface": iface, "ap": _ap_label(address), "ap_group": _ap_group(address),
         "freq_mhz": _number(out, "freq", 1, 100000),
         "rssi": _number(fields, "signal", -127, -1),
         "tx_mbps": _number(fields, "tx bitrate", 0, 100000, rate=True),

@@ -74,8 +74,13 @@ export function pingSummary(h) {
       Number.isFinite(rtt) && value(rtt, " ms") + " RTT"].filter(Boolean);
     return fields.length ? html`<div><b>${title}</b> ${fields.join(" · ")}</div>` : null;
   };
+  const icmp = h.ping_gateway_icmp;
   const body = [row(h.ping_timeout_ms != null ? "External" : "Ping", h.ping_loss_pct, h.ping_late_pct, h.ping_rtt_ms),
-    row("Gateway", h.ping_gateway_loss_pct, h.ping_gateway_late_pct),
+    icmp === "filtered" ?
+      html`<div><b>Gateway</b> ICMP filtered / unsupported · ${value(h.ping_gateway_loss_pct, "%")} unanswered</div>` :
+      row("Gateway", h.ping_gateway_loss_pct, h.ping_gateway_late_pct),
+    icmp === "changed" ? html`<div class="warn">Previously responsive gateway has stopped answering ping.</div>` : null,
+    icmp === "learning" ? html`<div class="muted">Checking whether this gateway answers ping.</div>` : null,
     row("ISP edge", h.ping_hop_loss_pct, null, h.ping_hop_rtt_ms),
     pingSettings(h)].filter(Boolean);
   return body.length ? html`<div class="ping">${body}</div>` : null;

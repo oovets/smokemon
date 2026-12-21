@@ -8,6 +8,7 @@ No process list is scanned while the detector is healthy.
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections import deque
 from typing import NamedTuple
@@ -193,6 +194,11 @@ def sanitize(data) -> dict:
                                  "retries"), integer=True)
             w.update(_numbers(radio, ("window_s", "freq_mhz", "tx_mbps")))
             w["state"] = radio["state"]
+            group = radio.get("ap_group")
+            if (w["state"] == "connected" and radio.get("active", True) is True
+                    and radio.get("iface", iface) == iface and isinstance(group, str)
+                    and re.fullmatch(r"AP-[A-F0-9]{20}", group)):
+                w["ap_group"] = group
             for key in ("rssi", "rssi_min"):
                 if type(radio.get(key)) in (int, float) and -128 <= radio[key] <= -1:
                     w[key] = radio[key]

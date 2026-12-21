@@ -228,7 +228,7 @@ STALE = "stale"
 
 class Action(NamedTuple):
     """A declarative instruction for incidents.py. detect never persists anything itself."""
-    op: str               # open | resume | close | expire | persist | stale | sample
+    op: str               # open | resume | close | reclassify | expire | persist | stale | sample
     key: str
     signal: str
     entity: str
@@ -334,7 +334,7 @@ def _thresholds(rule: Rule, b: baseline.Baseline) -> tuple[float | None, float |
 
 
 def evaluate(signal: str, entity: str = "", value: float | None = None,
-             wall: float | None = None, mono: float | None = None, *, context=()) -> list[Action]:
+             wall: float | None = None, mono: float | None = None, *, context=(), gateway_icmp=None) -> list[Action]:
     """Feed one sample and advance that signal's state machine. Returns actions to persist.
 
     Never raises on ordinary input: a probe handing over a None or a NaN is a gap, not an
@@ -361,6 +361,15 @@ def evaluate(signal: str, entity: str = "", value: float | None = None,
     st.rule = rule
     st.last_mono = mono
 
+    # Keep real echo loss in the signal ring and heartbeat. A silent router
+    # with a working external path is not a zero-loss sample or a new baseline.
+    filtered = False
+    if value == 100 and signal in ("ping.loss", "ping.loss_run") and gateway_icmp in ("learning", "filtered"):
+        if gateway_icmp == "learning" or st.state not in (OPEN, CLOSING, STALE):
+            _break_hold(st)
+            return []
+        filtered = True
+
     b = baseline.get(signal, entity)
     z = None
     if (rule.kind in Z_ELIGIBLE and (rule.trip_z is not None or rule.dynamic)
@@ -368,8 +377,8 @@ def evaluate(signal: str, entity: str = "", value: float | None = None,
         z = b.z(value, rule.abs_floor, rule.rel_floor)
     trip_t, clear_t = _thresholds(rule, b)
 
-    breaching = _breach(value, rule, trip_t, z)
-    clearing = _clearing(value, rule, clear_t, z)
+    breaching = not filtered and _breach(value, rule, trip_t, z)
+    clearing = filtered or _clearing(value, rule, clear_t, z)
     acts: list[Action] = []
 
     if st.state == OK:
@@ -412,7 +421,7 @@ def evaluate(signal: str, entity: str = "", value: float | None = None,
         elif st.since_mono is None and rule.clear_for_s > 0:
             st.since_mono = mono
         elif rule.clear_for_s <= 0 or mono - st.since_mono >= rule.clear_for_s:
-            acts.append(_close_action(st, key, wall, mono, value, clear_t, z))
+            acts.append(_close_action(st, key, wall, mono, value, clear_t, z, filtered))
         return acts
 
     if st.state in (OPEN, CLOSING):
@@ -422,7 +431,7 @@ def evaluate(signal: str, entity: str = "", value: float | None = None,
         elif st.state == OPEN and rule.clear_for_s > 0:
             st.state, st.since_mono = CLOSING, mono
         elif mono - st.since_mono >= rule.clear_for_s:
-            acts.append(_close_action(st, key, wall, mono, value, clear_t, z))
+            acts.append(_close_action(st, key, wall, mono, value, clear_t, z, filtered))
             return acts
         acts.append(Action(op="sample", key=key, signal=signal, entity=entity, rule=rule,
                            wall=wall, value=value, phase="during", worst=st.worst))
@@ -453,13 +462,14 @@ def _break_hold(st: _State) -> None:
         st.since_mono = None
 
 
-def _close_action(st, key, wall, mono, value, clear_t, z):
-    st.state, st.changed_wall, st.since_mono = COOLDOWN, wall, mono
+def _close_action(st, key, wall, mono, value, clear_t, z, filtered):
+    st.state, st.changed_wall, st.since_mono = OK if filtered else COOLDOWN, wall, mono
     ring = signals.ring(st.signal, st.entity)
-    return Action(op="close", key=key, signal=st.signal, entity=st.entity, rule=st.rule,
-                  wall=wall, value=value, threshold=clear_t, z=z, worst=st.worst,
+    return Action(op="reclassify" if filtered else "close", key=key, signal=st.signal, entity=st.entity, rule=st.rule,
+                  wall=wall, value=value, threshold=None if filtered else clear_t, z=z, worst=st.worst,
                   post=tuple(ring.tail(config.INCIDENT_POST_SAMPLES)) if ring else (),
-                  detail=f"recovered at {_fmt(value)}")
+                  detail="Gateway ICMP filtered: no echo replies, external traffic still passes" if filtered
+                  else f"recovered at {_fmt(value)}")
 
 
 def _open_action(st: _State, key: str, rule: Rule, wall: float, value: float,

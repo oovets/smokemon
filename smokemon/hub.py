@@ -169,6 +169,19 @@ def _ingest_secret() -> str | None:
     return s if s and s != "changeme" else None
 
 
+def _ap_group_key(conn, principal, secret):
+    """Derive a separate AP pseudonym key for the node's effective site."""
+    row = conn.execute("""
+        SELECT COALESCE(
+            (SELECT site FROM node_sites WHERE node=? ORDER BY revision DESC LIMIT 1),
+            (SELECT site FROM heartbeats WHERE node=? ORDER BY ts DESC,id DESC LIMIT 1))
+    """, (principal, principal)).fetchone()
+    site = row[0] if row else None
+    if not isinstance(site, str) or not site.strip() or len(site) > 80:
+        return None
+    return hmac.digest(secret.encode(), b"smokemon/wifi/ap-group/v1\0" + site.encode(), "sha256").hex()
+
+
 def _gunzip_bounded(data: bytes, limit: int) -> bytes:
     """Streaming gzip inflate capped at `limit` bytes, so a small compressed body cannot expand
     into a multi-GB decompression bomb that OOMs the hub. Raises ValueError once output exceeds
@@ -867,7 +880,14 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             core.log(f"ingest error: {e!r}")
             return self._send(500, {"error": "internal error"})
-        self._send(200, {"ok": True, "counts": counts})
+        reply = {"ok": True, "counts": counts}
+        if node_key is not None and self.headers.get_all("X-Smokemon-AP-Group") == ["1"]:
+            # Never include the site key in a dashboard response, shared-key
+            # ingest, failed claim or response intended for a legacy collector.
+            with _lock:
+                reply["ap_group_key"] = _ap_group_key(_conn, principal, secret)
+            return self._write(200, json.dumps(reply).encode(), "application/json", no_store=True)
+        self._send(200, reply)
 
     def log_message(self, *_args):  # silence default access log
         pass

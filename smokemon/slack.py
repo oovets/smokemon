@@ -31,6 +31,15 @@ _PEAKS = {
     "wifi.rssi": "Svagaste signal", "host.temp": "Högsta temperatur",
     "disk.used_pct": "Använt utrymme", "disk.inode_used_pct": "Använda inoder",
 }
+_NETWORK = {
+    "local": "Störning i det lokala nätet",
+    "upstream": "Störning bortom gatewayen",
+    "external": "Störning mot externt mål",
+    "outage": "Nätverksavbrott",
+    "changed": "Gatewayen har slutat svara på ping",
+    "filtered": "Gatewayen svarar inte på ping",
+    "ap": "Störning vid gemensam accesspunkt",
+}
 _HEALTH = ("contact", "coverage")
 
 
@@ -65,7 +74,11 @@ def _issue(a):
     kind, label = a["kind"], a.get("label")
     if kind.startswith("app."):
         return "Fel i applikationskontrollen " + _clean(kind[4:])
-    issue = _ISSUES.get(kind, _clean(kind))
+    issue = _NETWORK.get(a.get("path_issue")) or _ISSUES.get(kind, _clean(kind))
+    if a.get("path_issue") == "ap":
+        return issue + " · " + _clean(a["ap_issue"])
+    if a.get("path_issue") in _NETWORK:
+        return issue + (" · " + _clean(label) if label and label != "-" else "")
     if kind == "coverage" and a.get("faults"):
         return issue + " för " + _clean(", ".join(a["faults"]))
     if kind not in _HEALTH and label and label != "-":

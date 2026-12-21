@@ -9,6 +9,7 @@ exactly one shipping mechanism, or two of them race for the same cursors."""
 import gzip
 import ipaddress
 import json
+import re
 import sqlite3
 import sys
 import threading
@@ -18,6 +19,7 @@ import urllib.request
 from urllib.parse import urlparse
 
 from . import config, core, schema
+from .adapters import linux
 from .probes.logexcerpt import is_elevated
 
 _LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
@@ -152,12 +154,20 @@ def _post_body(url: str, secret: str, body: bytes) -> bool:
         headers={"Content-Type": "application/json", "Content-Encoding": "gzip"})
     # Keep the ingestion credential off any redirect target.
     req.add_unredirected_header("X-Smokemon-Key", secret)
+    group = (config.WIFI_ENABLED and len(config.HUBS) == 1 and config.HUBS[0] == (url, secret)
+             and re.fullmatch(r"smn1_[a-f0-9]{64}", secret)
+             and hub_url_ok(url)[1] in ("https", "tailscale", "loopback"))
+    if group:
+        req.add_unredirected_header("X-Smokemon-AP-Group", "1")
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             # A login page or proxy fallback can be an HTTP 200 too. A replay legitimately
             # inserts zero rows, so check the acknowledgement rather than its row count.
             ack = json.loads(resp.read(8192))
-            return resp.status == 200 and isinstance(ack, dict) and ack.get("ok") is True
+            ok = resp.status == 200 and isinstance(ack, dict) and ack.get("ok") is True
+            if group and ok:
+                linux.accept_ap_key((url, secret), ack.get("ap_group_key"))
+            return ok
     except (urllib.error.URLError, OSError, ValueError) as e:
         core.log(f"POST to {url} failed: {e!r}")
         return False

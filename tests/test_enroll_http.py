@@ -158,6 +158,33 @@ def test_node_key_is_scoped_to_the_batch_header_and_every_row(request_hub, hub_c
     assert post(key, "pi", "pi") == 200
 
 
+def test_ap_key_only_in_opted_in_scoped_acks(request_hub, hub_conn):
+    code = enroll.issue(hub_conn, uses=4)
+    keys = {}
+
+    def post(node, key, headers=None, site="shop"):
+        tables = {"heartbeats": {"columns": ["id", "node", "ts", "site"], "rows": [[1, node, 500, site]]}}
+        return request_hub("/ingest", {"node": node, "tables": tables},
+                           {"X-Smokemon-Key": key, **(headers or {})}, include_headers=True)
+
+    opt = {"X-Smokemon-AP-Group": "1"}
+    for node, site in (("pi", "shop"), ("till", "shop"), ("elsewhere", "south"), ("new", "")):
+        key = _key()
+        assert request_hub("/api/enroll", {"node": node, "key": key, "code": code})[0] == 200
+        assert "ap_group_key" not in json.loads(post(node, key, site=site)[1])
+        status, body, headers = post(node, key, opt, site)
+        assert status == 200 and "no-store" in headers["Cache-Control"]
+        keys[node] = json.loads(body)["ap_group_key"]
+        assert key.encode() not in body and config.HUB_SECRET.encode() not in body
+    assert keys["pi"] and keys["pi"] == keys["till"] != keys["elsewhere"] and keys["new"] is None
+    assert post("till", key, opt)[0] == 403
+    assert "ap_group_key" not in json.loads(post("legacy", config.HUB_SECRET, opt)[1])
+    hub_conn.execute("INSERT INTO node_sites(node, revision, changed_at, site) VALUES ('new',1,501,'shop')")
+    hub_conn.commit()
+    assert json.loads(post("new", key, opt)[1])["ap_group_key"] == keys["pi"]
+    assert keys["pi"].encode() not in request_hub("/api/fleet")[1]
+
+
 def test_shipper_acknowledgement_and_revocation(request_hub, hub_conn, monkeypatch):
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.setattr(config, "NODE", "pi")
