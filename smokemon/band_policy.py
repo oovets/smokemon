@@ -7,8 +7,9 @@ import math
 import statistics
 from dataclasses import dataclass
 
-# Require at least 15 minutes on each band. Never silently stretch a window
-# over a restart, a missing heartbeat, a change of AP or a wired failover.
+# Require prolonged degradation before disrupting a working link. Keep the
+# trial shorter to limit time on a potentially worse band.
+MIN_BASELINE = 1800
 MIN_WINDOW = 900
 
 
@@ -101,9 +102,17 @@ def sample(row, interval: float, wifi_interval: float) -> Sample | None:
                   Quality(loss, rtt, 100 * failed / sent, gateway, late), failed, sent)
 
 
-def window_size(interval: float) -> int:
+def _size(interval: float, duration: int) -> int:
     # Bound query size, trial time and the minimum number of independent reports.
-    return max(3, math.ceil(MIN_WINDOW / interval)) if 60 <= interval <= 600 else 0
+    return max(3, math.ceil(duration / interval)) if 60 <= interval <= 600 else 0
+
+
+def baseline_size(interval: float) -> int:
+    return _size(interval, MIN_BASELINE)
+
+
+def window_size(interval: float) -> int:
+    return _size(interval, MIN_WINDOW)
 
 
 def consecutive(samples: list[Sample], interval: float) -> bool:
@@ -122,7 +131,7 @@ def aggregate(samples: list[Sample]) -> Quality:
 
 
 def evidence(rows, now, interval, wifi_interval) -> tuple[str, Quality | None, Link | None]:
-    n = window_size(interval)
+    n = baseline_size(interval)
     if not n or len(rows) != n:
         return "insufficient", None, None
     samples = [sample(r, interval, wifi_interval) for r in rows]
@@ -130,8 +139,7 @@ def evidence(rows, now, interval, wifi_interval) -> tuple[str, Quality | None, L
             or not 0 <= now - samples[-1].ts <= interval + 10):
         return "insufficient", None, None
     quality = aggregate(samples)
-    bad = [s.quality.degraded() for s in samples]
-    sustained = bad[-1] and sum(bad) >= math.ceil(2 * n / 3) and quality.degraded()
+    sustained = quality.degraded() and all(s.quality.degraded() for s in samples)
     return "degraded" if sustained else "healthy", quality, samples[-1].link
 
 

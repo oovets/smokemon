@@ -3,6 +3,9 @@
 ```text
 == unreleased ==
 
+- verify the actual wi-fi band and hub connection on return. find hidden
+  networks with directed scans, retry from fallback without swapping
+  priorities and require 30 minutes of degradation before a new trial.
 - add optional adaptive wi-fi band selection for enrolled linux nodes with
   paired 2.4 and 5 ghz profiles. compare loss, latency and failed transmissions,
   recover interrupted trials and show decisions in the wi-fi dashboard.

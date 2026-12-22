@@ -2,7 +2,9 @@
 
 import json
 import subprocess
+from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -17,8 +19,8 @@ class Supplicant:
         self.active = "7"
         self.networks = {"7": SSID, "9": SSID, "1": "Unaffected"}
         self.config = {
-            "7": dict(priority="3", freq_list="2412 2437", key_mgmt="WPA-PSK", disabled="0"),
-            "9": dict(priority="2", freq_list="5180 5300", key_mgmt="WPA-PSK", disabled="0"),
+            "7": dict(priority="3", freq_list="2412 2437", key_mgmt="WPA-PSK", disabled="0", scan_ssid="0"),
+            "9": dict(priority="2", freq_list="5180 5300", key_mgmt="WPA-PSK", disabled="0", scan_ssid="0"),
         }
         self.flags = {}
         self.idx, self.level, self.age = 16, -75, 0
@@ -99,10 +101,118 @@ def test_trial_and_restore_in_either_direction(radio, source):
     assert fake.mutations == [("set_network", target, "priority", "3"),
                               ("set_network", initial, "priority", "2"), ("reassociate",)]
     adapter.restore(ticket)
+    assert adapter.validate(ticket, restored=True) and fake.active == target
+    fake.scanning, fake.freq = False, fake.config[initial]["freq_list"].split()[0]
+    adapter.rejoin(ticket)
+    assert fake.scanning
     assert adapter.current(ticket) == source and not adapter.validate(ticket)
     adapter.restore(ticket)
     assert len(fake.mutations) == 6 and fake.config[initial]["priority"] == "3"
     assert SSID not in repr((ticket, fake.calls))
+
+
+@pytest.mark.parametrize(("fallback", "preferred"), [("5", "2.4"), ("2.4", "5")])
+def test_rejoin_preferred_from_fallback_without_priority_swap(radio, fallback, preferred):
+    adapter, fake = radio
+    if fallback == "5":
+        fake.active, fake.freq = "9", "2412"
+    else:
+        fake.config["7"]["priority"], fake.config["9"]["priority"] = "2", "3"
+    ticket = adapter.prepare(fallback)
+    assert not fake.scanning and ticket["source"] == preferred
+    assert adapter.current(ticket) == fallback and adapter.validate(ticket, restored=True)
+    with pytest.raises(RadioError):
+        adapter.apply(ticket)
+    adapter.rejoin(ticket)
+    assert fake.scanning and adapter.current(ticket) == preferred
+    with pytest.raises(RadioError):
+        adapter.rejoin(ticket)
+    assert fake.mutations == [("reassociate",)]
+
+
+@pytest.mark.parametrize("changed", ["priority", "profile", "active"])
+def test_rejoin_rechecks_profiles_and_association_after_scan(radio, monkeypatch, changed):
+    adapter, fake = radio
+    fake.active, fake.freq = "9", "2412"
+    ticket = adapter.prepare("5")
+    scan = adapter._scan
+
+    def race(*args):
+        scan(*args)
+        if changed == "priority":
+            fake.config["7"]["priority"] = "1"
+        elif changed == "profile":
+            fake.config["7"]["freq_list"] = "2437"
+        else:
+            fake.active = "1"
+
+    monkeypatch.setattr(adapter, "_scan", race)
+    with pytest.raises(RadioError):
+        adapter.rejoin(ticket)
+    assert fake.scanning and not fake.mutations
+
+
+def test_rejoin_requires_fresh_preferred_candidate(radio):
+    adapter, fake = radio
+    fake.active, fake.freq, fake.idx = "9", "2412", 15
+    ticket = adapter.prepare("5")
+    with pytest.raises(RadioError, match="no fresh candidate"):
+        adapter.rejoin(ticket)
+    assert adapter.current(ticket) == "5" and not fake.mutations
+
+
+@pytest.fixture
+def hidden(radio, monkeypatch):
+    adapter, fake = radio
+    fake.active, fake.freq = "9", "2412"
+    fake.config["7"].update(scan_ssid="1", ssid=f'"{SSID}"')
+    sock = Mock()
+    sock.recv.return_value = b"OK\n"
+    sock.send.side_effect = lambda _: setattr(fake, "scanning", True)
+    folder = Mock(return_value=nullcontext("/run/smokemon-band/private"))
+    socket = Mock(return_value=nullcontext(sock))
+    monkeypatch.setattr(band_wpa.tempfile, "TemporaryDirectory", folder)
+    monkeypatch.setattr(band_wpa.socket, "socket", socket)
+    return adapter, fake, sock, folder, socket
+
+
+@pytest.mark.parametrize("name", [f'"{SSID}"', SSID.encode().hex()])
+def test_hidden_scan_is_directed_and_private(hidden, name):
+    adapter, fake, sock, folder, socket = hidden
+    fake.config["7"]["ssid"] = name
+    ticket = adapter.prepare("5")
+    adapter.rejoin(ticket)
+    assert folder.call_args_list == [call(dir="/run/smokemon-band")] * 2
+    assert socket.call_args_list == [call(band_wpa.socket.AF_UNIX, band_wpa.socket.SOCK_DGRAM)] * 2
+    assert sock.bind.call_args_list == [call("/run/smokemon-band/private/scan")] * 2
+    assert sock.settimeout.call_args_list == [call(2)] * 2
+    assert sock.connect.call_args_list == [call("/run/wpa_supplicant/wlan0")] * 2
+    encoded = SSID.encode().hex()
+    assert sock.send.call_args_list == [
+        call(f"SCAN TYPE=ONLY only_new=1 freq=2412,2437 ssid {encoded}".encode()),
+        call(f"SCAN only_new=1 freq=2412,2437 ssid {encoded}".encode()),
+    ]
+    assert not any(args[0] == "scan" for args in fake.calls)
+    assert all(value not in repr((ticket, fake.calls)) for value in (SSID, encoded))
+    assert not fake.mutations
+
+
+@pytest.mark.parametrize("failure", ["timeout", "reject", "malformed"])
+def test_hidden_scan_failure_preserves_working_fallback(hidden, failure):
+    adapter, fake, sock, _, _ = hidden
+    if failure == "timeout":
+        sock.recv.side_effect = TimeoutError(SSID)
+    elif failure == "reject":
+        sock.recv.return_value = b"FAIL-BUSY\n"
+    else:
+        fake.config["7"]["ssid"] = "ab" * 33
+    ticket = adapter.prepare("5")
+    with pytest.raises(RadioError) as err:
+        adapter.rejoin(ticket)
+    if failure == "malformed":
+        sock.send.assert_not_called()
+    assert not fake.mutations and fake.active == "9"
+    assert SSID not in str(err.value)
 
 
 @pytest.mark.parametrize(("field", "value"), [
@@ -119,7 +229,7 @@ def test_reject_stale_weak_wrong_candidate(radio, field, value):
 
 @pytest.mark.parametrize(("field", "value"), [
     ("freq_list", "2412 5220"), ("freq_list", "5955"), ("freq_list", "0"),
-    ("freq_list", "2412"), ("freq_list", ""), ("priority", "3"), ("priority", "4"),
+    ("freq_list", "2412"), ("freq_list", ""), ("priority", "3"), ("priority", "bad"),
     ("key_mgmt", "NONE"), ("disabled", "1"),
 ])
 def test_skip_unsupported_pair_before_scanning(radio, field, value):

@@ -9,11 +9,15 @@ import hashlib
 import json
 import os
 import re
+import socket
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 
 from .adapters.linux import _ap_label
+
+RUNTIME = "/run/smokemon-band"
 
 
 class RadioError(RuntimeError):
@@ -53,8 +57,7 @@ class Radio:
 
     def _cmd(self, *args: str) -> str:
         # With PrivateTmp the supplicant cannot reach a client socket in /tmp.
-        runtime = "/run/smokemon-band"
-        socket_dir = ["-s", runtime] if os.path.isdir(runtime) else []
+        socket_dir = ["-s", RUNTIME] if os.path.isdir(RUNTIME) else []
         try:
             p = subprocess.run(["wpa_cli", *socket_dir, "-i", self.iface, *args], timeout=2, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -106,12 +109,41 @@ class Radio:
         reply = self._cmd("bss", "RANGE=ALL", "MASK=421284")
         return [_fields(block) for block in re.split(r"(?m)^(?:====|####)$", reply) if block.strip()]
 
+    def _request_scan(self, target: _Profile, *, associate=False) -> None:
+        freqs = "freq=" + ",".join(target.freqs)
+        if self._cmd("get_network", target.id, "scan_ssid") != "1":
+            if associate:
+                self._ok("reassociate")
+            else:
+                self._ok("scan", "TYPE=ONLY", "only_new=1", freqs, "scan_id=" + target.id)
+            return
+        # A manual scan_id can still send a wildcard probe for a hidden SSID.
+        # Pass the exact bytes privately to the supplicant, never in argv.
+        name = self._cmd("get_network", target.id, "ssid")
+        if name.startswith('"') and name.endswith('"'):
+            name = name[1:-1].encode().hex()
+        if not re.fullmatch(r"(?:[a-fA-F0-9]{2}){1,32}", name):
+            raise RadioError("invalid hidden profile")
+        # A plain REASSOCIATE starts another scan which can miss the hidden
+        # target. Allow network selection on the directed scan itself, only
+        # after a separate scan-only preflight and priority checks.
+        mode = "" if associate else "TYPE=ONLY "
+        request = f"SCAN {mode}only_new=1 {freqs} ssid {name}"
+        try:
+            with tempfile.TemporaryDirectory(dir=RUNTIME) as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(2)
+                sock.bind(tmp + "/scan")
+                sock.connect("/run/wpa_supplicant/" + self.iface)
+                sock.send(request.encode("ascii"))
+                if sock.recv(32).strip() != b"OK":
+                    raise RadioError("directed scan rejected")
+        except OSError:
+            raise RadioError("directed scan unavailable") from None
+
     def _scan(self, network: str, target: _Profile) -> None:
         try:
             previous = max((int(row["update_idx"]) for row in self._bss()), default=-1)
-            # Use the network ID for directed probes of hidden networks. Keep
-            # scan_id last because the parser accepts a comma-delimited list.
-            self._ok("scan", "TYPE=ONLY", "only_new=1", "freq=" + ",".join(target.freqs), "scan_id=" + target.id)
+            self._request_scan(target)
             started = time.monotonic()
             for _ in range(12):
                 time.sleep(0.5)
@@ -132,16 +164,21 @@ class Radio:
                       source.freqs, target.id, target.freqs, source.key_mgmt)
 
     def prepare(self, source: str) -> dict:
-        """Check feasibility and obtain a fresh candidate without changing priorities."""
+        """Bind the ticket to the preferred profile even when using fallback."""
         state = _fields(self._cmd("status"))
         if (state.get("wpa_state") != "COMPLETED" or not state.get("ssid") or source not in ("2.4", "5")
                 or _band(state.get("freq", "")) != source):
             raise RadioError("association changed")
         network = _label(self.iface, state["ssid"])
         old, new = self._profiles(network, source)
-        if old.id != state.get("id") or state["freq"] not in old.freqs or old.priority <= new.priority:
-            raise RadioError("source is not the preferred profile")
-        self._scan(network, new)
+        if old.id != state.get("id") or state["freq"] not in old.freqs or old.priority == new.priority:
+            raise RadioError("ambiguous profile preference")
+        if old.priority < new.priority:
+            # A return uses rejoin(), which scans immediately before the move.
+            old, new = new, old
+            source = _band(old.freqs[0])
+        else:
+            self._scan(network, new)
         ticket = dict(source=source, network=network, priorities=[old.priority, new.priority], ready=time.monotonic())
         ticket["profiles"] = {_band(p.freqs[0]): _label(network, p.id) for p in (old, new)}
         ticket["binding"] = self._binding(old, new, ticket)
@@ -186,14 +223,28 @@ class Radio:
         # Promote first. Either direction can be interrupted only at high/high.
         self._ok("set_network", new.id, "priority", str(old.priority))
         self._ok("set_network", old.id, "priority", str(new.priority))
-        self._ok("reassociate")
+        self._request_scan(new, associate=True)
 
-    def validate(self, ticket: dict) -> bool:
+    def validate(self, ticket: dict, *, restored=False) -> bool:
         try:
-            old, new = self._check(ticket)
+            old, new = self._check(ticket, restoring=restored)
         except RadioError:
             return False
-        return [new.priority, old.priority] == ticket["priorities"]
+        expected = [old.priority, new.priority] if restored else [new.priority, old.priority]
+        return expected == ticket["priorities"]
+
+    def rejoin(self, ticket: dict) -> None:
+        """Request the preferred band only from the matching, enabled fallback."""
+        preferred, fallback = self._check(ticket)
+        if [preferred.priority, fallback.priority] != ticket["priorities"]:
+            raise RadioError("preference changed")
+        other = "5" if ticket["source"] == "2.4" else "2.4"
+        if self.current(ticket) != other:
+            raise RadioError("not on fallback")
+        self._scan(ticket["network"], preferred)
+        if not self.validate(ticket, restored=True) or self.current(ticket) != other:
+            raise RadioError("association changed during scan")
+        self._request_scan(preferred, associate=True)
 
     def restore(self, ticket: dict) -> None:
         """Undo only our own transitions, including an interrupted two-step swap."""
@@ -210,5 +261,7 @@ class Radio:
             raise RadioError("restored priorities unconfirmed")
         # An operator may have moved to another network. Do not disturb it.
         state = _fields(self._cmd("status"))
-        if state.get("wpa_state") != "COMPLETED" or state.get("id") == new.id:
+        # The controller handles a connected fallback with a fresh directed
+        # scan and verifies the actual association, route and hub together.
+        if state.get("wpa_state") != "COMPLETED":
             self._ok("reassociate")

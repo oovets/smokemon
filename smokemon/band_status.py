@@ -11,9 +11,10 @@ from pathlib import Path
 
 STATUS = Path("/run/smokemon-band/status.json")
 
-_STATES = ("watching", "trial", "kept", "restored", "blocked", "recovering")
+_STATES = ("watching", "trial", "kept", "restored", "blocked", "recovering",
+           "returning", "returned", "fallback")
 _REASONS = ("healthy", "insufficient", "degraded", "improved", "no_gain", "worse",
-            "connectivity", "radio", "timeout", "interrupted", "disabled")
+            "connectivity", "radio", "timeout", "interrupted", "disabled", "preferred")
 _MEASURES = (("loss", 100), ("rtt", 60_000), ("failures", 1_000_000))
 _MAX_TS = 253_402_300_799  # end of year 9999 in UTC
 

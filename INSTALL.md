@@ -246,14 +246,17 @@ The worker expects `smokemon-node.service`, systemd, `ip`, `flock`, and
 `wpa_cli` with control socket access for `netdev`. It needs two enabled
 `wpa_supplicant` profiles for the same SSID with matching key management,
 distinct priorities, no BSSID pin and a separate `freq_list` for each band.
-It only tests from the preferred profile. The supplicant handles fallback.
+It only tests from the preferred profile. If the link degrades on fallback,
+the worker tries to return to the preferred band without swapping priorities.
+For hidden networks, set `scan_ssid=1` on both profiles. The worker sends
+directed probes through `/run/wpa_supplicant/<interface>`.
 Single profiles, NetworkManager-managed links and OpenWrt are outside this
 worker's scope. Use a numeric primary hub address with a reachable `/health`
 endpoint, the gateway and an external ping target. A driver that omits failed
 transmission counters cannot supply enough evidence for a trial.
 
 1. Build a reviewed archive with `bash scripts/build-pyz.sh`. Update the
-   collector and hub to 0.24 or later for visibility on **Wi-Fi**. Copy
+   worker, collector and hub to 0.24.1 or later for return status on **Wi-Fi**. Copy
    `dist/smokemon.pyz`, `scripts/install-band.sh` and the two
    `deploy/systemd/smokemon-band.*` files to the node, preserving the layout.
 2. Preview the local measurements as the collector account. The following
@@ -275,23 +278,34 @@ transmission counters cannot supply enough evidence for a trial.
    journalctl -u smokemon-band.service -n 25
    ```
 
-The default window contains three consecutive five-minute reports on the same
-active radio, AP and route. Custom heartbeat intervals from 60 to 600 seconds
-use at least three reports spanning at least 15 minutes. A trial requires a
-degraded aggregate, including the latest report and at least two thirds of
-the reports. Typical triggers are at least 1% Internet loss with local loss
+Starting a trial requires at least 30 minutes of consecutive degraded
+reports on the same active radio, AP and route. The aggregate and every
+report must qualify. One good report resets the streak. At the default
+interval this takes six five-minute reports. Custom heartbeat intervals
+from 60 to 600 seconds use at least three reports.
+Typical triggers are at least 1% Internet loss with local loss
 or radio errors, or a median RTT of at least 80 ms with frequent late
 gateway replies or radio errors. Filtered gateways provide no loss evidence.
 Before switching, the node verifies hub contact and a fresh candidate with
 at least −75 dBm. It never saves credentials or disables the other profile.
 
 The worker allows 45 seconds for association and hub contact, excludes the
-changeover interval and compares another full window. It keeps a meaningful
+changeover interval and compares at least 15 minutes on the new band
+(at least three full reports). It keeps a meaningful
 improvement in Internet loss, RTT or failures per 100 TX packets only if
 the other measurements remain within tolerance. A failed trial restores the
-original priorities. Recovery runs on service exit and before a new check,
-using a local ticket in `/var/lib/smokemon-band/`. A failed preflight waits
-one hour and a completed trial waits six hours before another trial.
+original priorities. Recovery also runs on service exit and before a new
+check using a local ticket in `/var/lib/smokemon-band/`. If still on fallback,
+the worker looks for a fresh preferred candidate and asks the supplicant
+to reassociate once. Success requires the actual preferred profile and
+frequency, original priorities, route and hub contact. If a return from
+working fallback connects to the preferred radio but loses the hub, the
+worker tries the previous link once. It temporarily swaps priorities for
+that rescue and restores them even if the worker is interrupted.
+If the hub is reachable only on fallback, **On fallback** preserves the verdict and
+allows a retry on that pair after an hour, even if the link has improved.
+A failed preflight waits one hour. A successful return or completed trial
+waits six hours before another trial.
 
 The Wi-Fi detail view shows the latest decision and comparison during the
 cooldown. To stop new trials, run `sudo systemctl disable --now smokemon-band.timer`.

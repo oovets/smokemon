@@ -49,6 +49,10 @@ def seed(db):
     beat("till-01", "South", dict(wifi(-82), adaptive=decision, roams=1, disconnects=1, reconnects=1,
                                    events=events, unstable=True, unstable_reasons=["disconnects"]), gateway=8, external=10)
     beat("till-02", "North", dict(wifi(-54), adaptive=dict(state="watching", reason="healthy", ts=now)), external=30)
+    preferred = dict(reason="preferred", ts=now, source="5", target="2.4")
+    beat("till-03", "North", dict(wifi(-60), adaptive=dict(preferred, state="returning")))
+    beat("till-04", "North", dict(wifi(-60), freq_mhz=2412, adaptive=dict(preferred, state="returned")))
+    beat("till-05", "North", dict(wifi(-60), adaptive=dict(decision, state="fallback", source="2.4", target="5")))
     beat("standby", "North", wifi(-63), route="enp2s0", external=99)
     beat("wired", "South", None, route="eth0")
     beat("legacy", "North", None, route=None)
@@ -84,8 +88,10 @@ def check(page, base):
     assert ranks.all_inner_texts() == ["1. South", "2. North"]
     table = page.locator("#wifi-table")
     for finding in ("Weak reception", "upstream", "Wi-Fi standby", "Offline", "Client mean", "Ethernet", "Test <site>",
-                    "5 GHz · Traffic via enp2s0", "1 weak client", "Adaptive · Restored 5 GHz", "Adaptive · Monitoring"):
+                    "5 GHz · Traffic via enp2s0", "1 weak client", "Adaptive · Restored 5 GHz", "Adaptive · Monitoring",
+                    "Adaptive · Returning to 2.4 GHz", "Adaptive · Returned to 2.4 GHz"):
         assert finding in table.text_content(), finding
+    assert table.get_by_text("Adaptive · On fallback", exact=True).count() == 1
     assert "-91" not in table.inner_text() and "99%" not in table.inner_text()
     ranks.first.click()
     assert table.locator("tbody tr").count() == 3
@@ -123,13 +129,17 @@ def check(page, base):
     first.wait_for()
     page.set_viewport_size({"width": 375, "height": 810})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    for name, expected in (("standby", "No ping measurements"), ("wired", "No Wi-Fi reports"),
+    for name, expected in (("till-03", "Trying the preferred Wi-Fi profile."),
+                           ("till-04", "The hub responded on the preferred band."), ("till-05", "Retry allowed"),
+                           ("standby", "No ping measurements"), ("wired", "No Wi-Fi reports"),
                            ("router", "Weakest"), ("silent", "No recent report"),
                            ("shop&lab", "<img src=bad>"), ("", "Node quality")):
         page.locator("#wifi-node").select_option(name)
         page.get_by_text(expected, exact=False).first.wait_for()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
         assert not page.locator("#v-wifi img").count()
+        if name == "till-05":
+            assert "Link quality fell during the trial. The hub was reachable on the fallback band." in detail.inner_text()
         if name == "router":
             assert "TX link" not in detail.inner_text()
             assert "Adaptive band selection" not in detail.inner_text()
@@ -139,7 +149,7 @@ def check(page, base):
             assert table.locator("tbody tr").count() == 1
             page.locator("#wifi-filter").fill("")
             page.locator("#wifi-site").select_option("")
-            assert table.locator("tbody tr").count() == 8
+            assert table.locator("tbody tr").count() == 11
     page.goto(base + "/?refresh=600#incident=unstable")
     page.wait_for_selector("#incident-body")
     text = page.locator("#incident-body").text_content()

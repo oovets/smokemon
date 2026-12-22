@@ -91,8 +91,12 @@ def test_diagnostics(seed, hub_conn, changes, gw, external, quality, reason):
     assert reason in row["diagnosis"]
 
 
-def test_adaptive_decision_exposes_only_public_fields(seed, hub_conn):
-    decision = dict(state="restored", reason="worse", ts=NOW - 30, source="2.4", target="5", until=NOW + 3600,
+@pytest.mark.parametrize("state,reason", [
+    ("restored", "worse"), ("returning", "preferred"), ("returned", "preferred"),
+    ("fallback", "preferred"), ("fallback", "worse"),
+])
+def test_adaptive_decision_exposes_only_public_fields(seed, hub_conn, state, reason):
+    decision = dict(state=state, reason=reason, ts=NOW - 30, source="2.4", target="5", until=NOW + 3600,
                     before=dict(loss=0, rtt=18, failures=0.1), after=dict(loss=2, rtt=17.5, failures=1.35))
     payload = dict(decision, ticket="secret", after=dict(decision["after"], ssid="secret"))
     seed.heartbeat("till", NOW, ping_iface="wlan0", wifi_json=link(adaptive=payload))

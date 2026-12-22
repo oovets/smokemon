@@ -29,7 +29,7 @@ def beat(index, *, freq=5300, loss=2, gw=2, late=1, ms=17, failed=75, sent=6000,
 
 
 def history(**fields):
-    return [beat(i, **fields) for i in range(-2, 1)]
+    return [beat(i, **fields) for i in range(-5, 1)]
 
 
 def assess(rows):
@@ -45,14 +45,36 @@ def assess(rows):
     {"agent_uptime_s": 4900}, {"ts": NOW - 200}, {"wifi_json": "{"}, {"wifi_json": "null"},
 ])
 def test_bad_observation_breaks_entire_window(change):
-    assert assess([beat(-2), beat(-1, **change), beat(0)]) == "insufficient"
+    rows = history()
+    rows[-2] = beat(-1, **change)
+    assert assess(rows) == "insufficient"
 
 
 def test_reject_incomplete_and_stale_windows():
-    assert assess(history()[:2]) == "insufficient"
+    assert assess(history()[1:]) == "insufficient"
     assert policy.evidence(history(), NOW + 340, 300, 10)[0] == "insufficient"
     assert policy.evidence(history(), NOW - 1, 300, 10)[0] == "insufficient"
-    assert policy.window_size(60) == 15 and policy.window_size(10) == 0
+
+
+@pytest.mark.parametrize(("interval", "baseline", "trial"), [
+    (10, 0, 0), (60, 30, 15), (240, 8, 4), (300, 6, 3), (600, 3, 3), (601, 0, 0),
+])
+def test_longer_baseline_keeps_short_trial(interval, baseline, trial):
+    assert policy.baseline_size(interval) == baseline
+    assert policy.window_size(interval) == trial
+
+
+@pytest.mark.parametrize("index", range(6))
+def test_one_good_heartbeat_breaks_degradation_streak(index):
+    rows = history()
+    rows[index] = history(loss=0, gw=0, failed=0)[index]
+    assert assess(rows) == "healthy"
+
+
+def test_individually_bad_samples_must_also_be_degraded_in_aggregate():
+    rows = history(loss=1, gw=1, failed=0)[:3] + history(loss=0, gw=0, ms=95, late=20, failed=0)[3:]
+    assert all(policy.sample(r, 300, 10).quality.degraded() for r in rows)
+    assert assess(rows) == "healthy"
 
 
 def test_local_evidence_must_persist_and_correlate():
@@ -65,12 +87,12 @@ def test_local_evidence_must_persist_and_correlate():
     assert assess(history(gw=100, ping_gateway_icmp="filtered", failed=0)) == "healthy"
     assert assess(history(gw=100, ping_gateway_icmp="filtered", failed=50)) == "degraded"
     good = history(loss=0, gw=0, failed=0)
-    assert assess([*good[:2], beat(0, loss=80, gw=80)]) == "healthy"
-    assert assess([*history()[:2], good[-1]]) == "healthy"
+    assert assess([*good[:-1], beat(0, loss=80, gw=80)]) == "healthy"
 
 
 def test_weighted_tx_and_regression_veto():
-    rows = [beat(-2, sent=500, failed=10), beat(-1, sent=1500, failed=10), beat(0, sent=2000, failed=20)]
+    rows = history(sent=1000, failed=10)[:3] + [
+        beat(-2, sent=500, failed=10), beat(-1, sent=1500, failed=10), beat(0, sent=2000, failed=20)]
     q = policy.evidence(rows, NOW, 300, 10)[1]
     assert q.failures == 1
     assert policy.verdict(q, policy.Quality(1.9, 15, 0.9, 1, 0)) == "no_gain"
@@ -89,6 +111,7 @@ def rig(tmp_path, monkeypatch):
         monkeypatch.setattr(config, k, v)
     fake = SimpleNamespace(now=NOW + 20, rows=history(), link="5", target="2.4", calls=[],
                            trial=dict(loss=0.25, gw=0.33, failed=10, ms=18), online=True, blocked=False,
+                           preferred=None, binding="pair", stuck=False,
                            pending=tmp_path / "pending.json", public=tmp_path / "status.json")
     fake.status = lambda: json.loads(fake.public.read_bytes())
 
@@ -101,14 +124,14 @@ def rig(tmp_path, monkeypatch):
             assert source == fake.link
             if fake.blocked:
                 raise RadioError
-            return {"source": source, "network": "private"}
+            return {"source": fake.preferred or source, "network": "private", "binding": fake.binding}
 
         def apply(self, ticket):
             assert json.loads(fake.pending.read_bytes())["ticket"] == ticket
-            fake.link = fake.target
+            fake.link = "5" if ticket["source"] == "2.4" else "2.4"
             fake.calls.append("apply")
 
-        def validate(self, ticket):
+        def validate(self, ticket, *, restored=False):
             return True
 
         def at_ap(self, label):
@@ -120,12 +143,17 @@ def rig(tmp_path, monkeypatch):
         def restore(self, ticket):
             assert fake.pending.exists()
             fake.calls.append("restore")
-            fake.link = ticket["source"]
+
+        def rejoin(self, ticket):
+            assert fake.pending.exists()
+            fake.calls.append("rejoin")
+            if not fake.stuck:
+                fake.link = ticket["source"]
 
     def sleep(seconds):
         fake.now += seconds
         i = int((fake.now - NOW) // 300)
-        if i >= 1 and len(fake.rows) == i + 2 and fake.trial is not None:
+        if i >= 1 and fake.rows[-1]["ts"] == NOW + (i - 1) * 300 and fake.trial is not None:
             # First report after the trial contains an interrupted burst. It
             # must never improve or penalize the new band.
             params = dict(disconnects=1, loss=100) if i == 1 else fake.trial
@@ -151,7 +179,7 @@ def test_full_decision_and_persistent_cooldown(rig, start):
     assert rig.link == rig.target and report["state"] == "kept" and report["reason"] == "improved"
     assert report["before"]["loss"] == 2 and report["after"]["loss"] == 0.25
     assert "private" not in repr(report)
-    assert not rig.pending.exists() and rig.now >= NOW + 1200
+    assert not rig.pending.exists() and NOW + 1200 <= rig.now < NOW + 1500
     rig.rows = history()
     band.run("recover")
     band.run("tick")
@@ -167,7 +195,7 @@ def test_failed_trial_restores_original(rig, trial, reason):
     rig.trial = trial
     band.run("tick")
     assert rig.status()["state"] == "restored" and rig.status()["reason"] == reason
-    assert rig.calls == ["prepare", "apply", "restore"] and rig.link == "5"
+    assert rig.calls == ["prepare", "apply", "restore", "rejoin"] and rig.link == "5"
     assert not rig.pending.exists()
 
 
@@ -208,15 +236,101 @@ def test_roamed_since_last_beat(rig):
     assert not rig.calls and rig.status()["state"] == "blocked"
 
 
-def test_acknowledged_reassociation_is_not_proof_of_recovery(rig, monkeypatch):
+def test_acknowledged_reassociation_is_not_proof_of_recovery(rig):
     rig.trial = dict(loss=8)
     # Priorities reverted but the source is gone. Let the fallback continue.
-    restore = Mock()
-    monkeypatch.setattr(band.Radio, "restore", restore)
+    rig.stuck = True
     band.run("tick")
     band.run("recover")
-    assert rig.link == "2.4" and restore.call_count == 1
-    assert rig.status()["state"] == "blocked" and not rig.pending.exists()
+    assert rig.link == "2.4" and rig.calls.count("rejoin") == 1
+    assert rig.status()["state"] == "fallback" and not rig.pending.exists()
+    assert rig.status()["reason"] == "worse" and "retry_binding" not in rig.status()
+    assert rig.status()["until"] == rig.now + band.RETRY
+
+
+@pytest.mark.parametrize("preferred", ["2.4", "5"])
+def test_fallback_returns_without_reversing_priorities_or_starting_trial(rig, preferred):
+    rig.preferred = preferred
+    if preferred == "5":
+        rig.rows, rig.link = history(freq=2412), "2.4"
+    original = rig.link
+    band.run("tick")
+    assert rig.link == preferred and rig.calls == ["prepare", "rejoin"]
+    assert rig.status()["state"] == "returned" and rig.status()["reason"] == "preferred"
+    assert rig.status()["source"] == original and rig.status()["target"] == preferred
+    assert rig.status()["until"] == rig.now + band.COOLDOWN and not rig.pending.exists()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_failed_return_retries_only_the_same_pair_after_cooldown(rig, changed):
+    rig.preferred, rig.stuck = "2.4", True
+    band.run("tick")
+    assert rig.status()["state"] == "fallback" and rig.status()["reason"] == "preferred"
+    rig.stuck = False
+    band.run("tick")
+    assert rig.calls == ["prepare", "rejoin"]
+    rig.now = rig.status()["until"]
+    rig.rows = [beat(i, loss=0, failed=0) for i in range(7, 13)]
+    if changed:
+        rig.binding = "different"
+    band.run("tick")
+    assert rig.link == ("5" if changed else "2.4")
+    assert rig.calls.count("rejoin") == (1 if changed else 2) and "apply" not in rig.calls
+
+
+def test_unreachable_preferred_recovers_working_fallback_once(rig, monkeypatch):
+    rig.preferred = "2.4"
+    monkeypatch.setattr(band.ping_path, "resolve", lambda: SimpleNamespace(iface="wlan0"))
+    monkeypatch.setattr(band, "_online", lambda *args: rig.link == "5")
+    band.run("tick")
+    assert rig.link == "5" and rig.status()["state"] == "fallback"
+    assert rig.calls == ["prepare", "rejoin", "prepare", "apply", "restore"]
+    assert rig.now < NOW + 20 + 90 and not rig.pending.exists()
+
+
+def test_rescue_interruption_restores_priorities_without_return_loop(rig, monkeypatch):
+    rig.preferred = "2.4"
+    monkeypatch.setattr(band.ping_path, "resolve", lambda: SimpleNamespace(iface=None))
+    monkeypatch.setattr(band, "_online", lambda *args: rig.link == "5")
+    with monkeypatch.context() as patch:
+        patch.setattr(band.Radio, "restore", Mock(side_effect=RadioError))
+        with pytest.raises(RadioError):
+            band.run("tick")
+    assert json.loads(rig.pending.read_bytes())["rescuing"] is True
+    band.run("recover")
+    assert rig.calls == ["prepare", "rejoin", "prepare", "apply", "restore"]
+    assert rig.status()["state"] == "fallback" and not rig.pending.exists()
+
+
+def test_return_does_not_attempt_rescue_on_wired_failover(rig, monkeypatch):
+    rig.preferred = "2.4"
+    monkeypatch.setattr(band.ping_path, "resolve", lambda: SimpleNamespace(iface="eth0"))
+    monkeypatch.setattr(band, "_online", lambda *args: rig.link == "5")
+    band.run("tick")
+    assert rig.link == "2.4" and rig.status()["state"] == "blocked"
+    assert rig.status()["reason"] == "connectivity" and rig.calls == ["prepare", "rejoin"]
+
+
+def test_status_file_failure_does_not_prevent_rollback(rig, monkeypatch):
+    monkeypatch.setattr(band_status, "STATUS", band.STATE / "missing" / "report")
+    rig.trial = dict(loss=8)
+    band.run("tick")
+    assert rig.link == "5" and "restore" in rig.calls and not rig.pending.exists()
+    assert json.loads((band.STATE / "last.json").read_bytes())["state"] == "restored"
+
+
+def test_obsolete_retry_cannot_disrupt_later_healthy_fallback(rig):
+    rig.preferred, rig.stuck = "2.4", True
+    band.run("tick")
+    rig.now = rig.status()["until"]
+    rig.link, rig.stuck = "2.4", False
+    rig.rows = [beat(i, freq=2412, loss=0, failed=0) for i in range(7, 13)]
+    band.run("tick")
+    rig.link = "5"
+    rig.now += 1800
+    rig.rows = [beat(i, loss=0, failed=0) for i in range(13, 19)]
+    band.run("tick")
+    assert rig.status()["state"] == "watching" and rig.calls == ["prepare", "rejoin"]
 
 
 def test_crash_recovery_does_not_depend_on_collector(rig, monkeypatch):
@@ -241,14 +355,14 @@ def test_reader_uses_only_local_node_in_insertion_order(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", str(path))
     monkeypatch.setattr(config, "NODE", "test-node")
     with pytest.raises(sqlite3.Error):
-        band._rows(3)
+        band._rows(6)
     assert not path.exists()
     db = sqlite3.connect(path)
     schema.init_node(db)
     schema.insert(db, "heartbeats", history(), node=config.NODE)
     db.execute("INSERT INTO heartbeats (node, ts) VALUES ('another', ?)", (NOW,))
     db.commit()
-    assert assess(band._rows(3)) == "degraded"
+    assert assess(band._rows(6)) == "degraded"
     db.close()
 
 

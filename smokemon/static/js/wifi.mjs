@@ -12,9 +12,11 @@ const empty = text => html`<div class="empty">${text}</div>`;
 const title = text => text ? text[0].toUpperCase() + text.slice(1) : "Unknown";
 
 function bandDecision(a) {
+  if (a.state === "fallback") return "On fallback";
   const band = ["restored", "recovering"].includes(a.state) ? a.source : a.target;
   const label = {watching: "Monitoring", trial: "Testing", kept: "Kept", restored: "Restored",
-    blocked: "Blocked", recovering: "Restoring"}[a.state];
+    blocked: "Blocked", recovering: "Restoring", returning: "Returning to", returned: "Returned to"}[a.state];
+  if (!band && ["returning", "returned"].includes(a.state)) return label + " preferred band";
   return band && !["watching", "blocked"].includes(a.state) ? label + " " + band + " GHz" : label;
 }
 
@@ -252,9 +254,15 @@ function adaptiveBand(r) {
     no_gain: "The trial showed no clear improvement.", worse: "Link quality fell during the trial.",
     connectivity: "Connectivity checks failed.", radio: "The radio or alternate band was unavailable.",
     timeout: "The trial timed out.", interrupted: "The trial was interrupted.", disabled: "Band selection was disabled.",
+    preferred: a.state === "returned" ? "The hub responded on the preferred band." : "Trying the preferred Wi-Fi profile.",
   }[a.reason];
-  const tone = a.state === "kept" ? "ok" : ["blocked", "recovering"].includes(a.state) ? "warn" : "";
-  const timing = a.state === "trial" ? "Trial deadline" : "Next trial allowed";
+  let note = reason;
+  if (a.state === "fallback") {
+    const message = "The hub was reachable on the fallback band.";
+    note = a.reason === "preferred" ? message : reason + " " + message;
+  }
+  const tone = {kept: "ok", returned: "ok", blocked: "warn", recovering: "warn", fallback: "warn"}[a.state] || "";
+  const timing = {trial: "Trial deadline", fallback: "Retry allowed"}[a.state] || "Next trial allowed";
   const rows = [[a.state === "watching" ? "Current" : "Before", a.source, a.before], ["Trial", a.target, a.after]]
     .filter(([, , sample]) => sample)
     .map(([period, band, sample]) => [period, band ? band + " GHz" : "—",
@@ -263,7 +271,7 @@ function adaptiveBand(r) {
     <div class="flex"><h3>Adaptive band selection</h3>${tag(bandDecision(a), tone)}</div>
     <span class="muted">${a.state === "watching" ? "Last check" : "Last decision"} · ${exactTime(a.ts)}</span>
     </div>
-    <p class="wf-note">${reason}${r.liveness === "live" && a.until > r.ts ? " " + timing + " · " + exactTime(a.until) : ""}</p>
+    <p class="wf-note">${note}${r.liveness === "live" && a.until > r.ts ? " " + timing + " · " + exactTime(a.until) : ""}</p>
     ${rows.length ? ledger([["Period", 15], ["Band", 15], ["Internet loss", 20], ["Median RTT", 20],
       ["Failures per 100 TX packets", 30]], rows) : null}
   </div>`;

@@ -52,7 +52,11 @@ def _write(path: Path, data: dict, *, durable=True):
 
 def _publish(report: dict):
     # This file lives in tmpfs. Never ship the ticket or read it from the hub.
-    _write(band_status.STATUS, band_status.sanitize(report), durable=False)
+    try:
+        _write(band_status.STATUS, band_status.sanitize(report), durable=False)
+    except OSError:
+        # A dashboard failure must never prevent restoration of the radio.
+        print("adaptive Wi-Fi: status unavailable", file=sys.stderr)
 
 
 def _finish(result, reason, details, *, cooldown=COOLDOWN):
@@ -168,33 +172,91 @@ def _measure(radio, ticket, link, before, previous, report):
     return "timeout"
 
 
-def _recover(pending, reason, report):
-    # If restore fails, leave the ticket in place for ExecStopPost and the
-    # next timer run. An unrelated profile must never be overwritten.
-    radio = Radio(pending["iface"])
+def _rescue_fallback(radio, pending, fallback):
+    """The preferred radio connected but lost the hub. Try the last working link once."""
     ticket = pending["ticket"]
     try:
-        radio.restore(ticket)
+        if (radio.current(ticket) != ticket["source"] or not radio.validate(ticket, restored=True)
+                or ping_path.resolve().iface not in (None, pending["iface"])):
+            return
+        fresh = radio.prepare(ticket["source"])
+        if fresh["binding"] != ticket["binding"] or _online(pending["iface"], pending["gateway"]):
+            return
     except RadioError:
-        _publish(dict(report, state="recovering", reason=reason, ts=time.time()))
-        raise
-    # REASSOCIATE acknowledges the request before the radio actually moves.
-    # Once the original priorities are verified, never force a reconnect loop
-    # if the source has gone away and the supplicant has chosen a fallback.
+        return
+    # Borrow the normal trial swap for association only. A crash here must
+    # undo it and must not initiate another move to the unreachable band.
+    _write(STATE / "pending.json", dict(pending, ticket=fresh, rescuing=True))
+    try:
+        radio.apply(fresh)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            time.sleep(2)
+            if radio.current(ticket) == fallback and _online(pending["iface"], pending["gateway"]):
+                break
+    except RadioError:
+        pass
+    finally:
+        radio.restore(ticket)
+
+
+def _recover(pending, reason, report):
+    radio = Radio(pending["iface"])
+    ticket = pending["ticket"]
+    returning = pending.get("returning", False)
+    rescuing = pending.get("rescuing", False)
+    if returning:
+        # Already on fallback before this run. Only a rescue can change priorities.
+        reason = "preferred"
+    _publish(dict(report, state="returning" if returning else "recovering", reason=reason, ts=time.time()))
+    if not returning or rescuing:
+        # A failed restore leaves the ticket for ExecStopPost and the next tick.
+        radio.restore(ticket)
+    preferred = ticket["source"]
+    fallback = "5" if preferred == "2.4" else "2.4"
+
+    def verified(current):
+        return (current in (preferred, fallback) and _online(pending["iface"], pending["gateway"])
+                and radio.validate(ticket, restored=True) and radio.current(ticket) == current)
+
+    requested = False
     deadline = time.monotonic() + VERIFY_SECONDS
     while time.monotonic() < deadline:
-        time.sleep(3)
         try:
-            if (radio.current(ticket) == report["source"]
-                    and _online(pending["iface"], pending["gateway"])):
-                _finish("restored", reason, report)
+            current = radio.current(ticket)
+            if current == fallback and rescuing:
+                break
+            if current == fallback and not requested:
+                # One directed refresh only. ACK alone says nothing about
+                # which profile the supplicant actually ended up using.
+                if returning and not _online(pending["iface"], pending["gateway"]):
+                    break
+                requested = True
+                radio.rejoin(ticket)
+            elif current == preferred and verified(current):
+                _finish("returned" if returning else "restored", reason, report)
                 return
         except RadioError:
-            continue
-    _finish("blocked", "connectivity", report)
+            pass
+        time.sleep(3)
+    if returning and requested:
+        _rescue_fallback(radio, pending, fallback)
+    try:
+        current = radio.current(ticket)
+        if verified(current):
+            if current == preferred:
+                _finish("returned" if returning else "restored", reason, report)
+                return
+            # Keep the original verdict. Only this exact pair may retry a
+            # failed recovery without another sustained degradation.
+            _finish("fallback", reason, dict(report, retry_binding=ticket["binding"]), cooldown=RETRY)
+            return
+    except RadioError:
+        pass
+    _finish("blocked", "connectivity", report, cooldown=RETRY)
 
 
-def _trial(link, quality, previous):
+def _trial(link, quality, previous, *, retry_binding=None):
     target = "5" if link.band == "2.4" else "2.4"
     report = dict(source=link.band, target=target, before=quality.public())
     if not _online(link.iface, link.gateway):
@@ -205,6 +267,9 @@ def _trial(link, quality, previous):
         if not radio.at_ap(link.ap):
             raise RadioError("access point changed")
         ticket = radio.prepare(link.band)
+        returning = ticket["source"] == target
+        if retry_binding and (not returning or ticket["binding"] != retry_binding):
+            raise RadioError("fallback changed")
         if not radio.at_ap(link.ap):
             raise RadioError("access point changed")
     except RadioError:
@@ -214,8 +279,12 @@ def _trial(link, quality, previous):
         _finish("blocked", "connectivity", report, cooldown=RETRY)
         return
 
-    pending = dict(ticket=ticket, iface=link.iface, gateway=link.gateway, report=report)
+    pending = dict(ticket=ticket, iface=link.iface, gateway=link.gateway, report=report, returning=returning)
     _write(STATE / "pending.json", pending)
+    if returning:
+        print(f"adaptive Wi-Fi: returning from {link.band} GHz to preferred {target} GHz", flush=True)
+        _recover(pending, "preferred", report)
+        return
     print(f"adaptive Wi-Fi: testing {target} GHz from {link.band} GHz", flush=True)
     reason = "interrupted"
     try:
@@ -238,6 +307,7 @@ def _trial(link, quality, previous):
 
 
 def run(action):
+    retry_binding = retry_band = None
     if action != "plan":
         pending = STATE / "pending.json"
         if pending.exists():
@@ -252,9 +322,12 @@ def run(action):
             if time.time() < report["until"]:
                 _publish(report)
                 return
+            if report["state"] == "fallback" and time.time() < report["until"] + RETRY:
+                retry_binding = report.get("retry_binding")
+                retry_band = report["source"] if report["reason"] == "preferred" else report["target"]
 
     interval = config.HEARTBEAT_INTERVAL
-    n = policy.window_size(interval)
+    n = policy.baseline_size(interval)
     rows = _rows(n) if config.WIFI_ENABLED and n else []
     reason, quality, link = policy.evidence(rows, time.time(), interval, config.WIFI_INTERVAL)
     if not config.WIFI_ENABLED:
@@ -265,10 +338,14 @@ def run(action):
                           "would_test": ("5" if link.band == "2.4" else "2.4") if reason == "degraded" else None}))
     elif reason == "degraded":
         _trial(link, quality, rows[-1])
+    elif reason == "healthy" and retry_binding and link.band == retry_band:
+        _trial(link, quality, rows[-1], retry_binding=retry_binding)
     else:
         report = dict(state="watching", reason=reason, ts=time.time())
         if quality:
             report.update(source=link.band, before=quality.public())
+            if retry_binding and link.band != retry_band:
+                last.unlink(missing_ok=True)
         _publish(report)
 
 
