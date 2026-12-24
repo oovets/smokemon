@@ -1,0 +1,907 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="incident-centric network + host monitoring for the edge — anomalies detected on-node, only incidents and their evidence stored, in stdlib python and ~30 mb of ram. no cloud, no dependencies, nothing to install but python.">
+      
+      
+      
+        <link rel="canonical" href="https://oovets.github.io/smokemon/storage/">
+      
+      
+        <link rel="prev" href="../fleet-migration/">
+      
+      
+        <link rel="next" href="../package/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>storage - smokemon</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../extra.css">
+    
+      <link rel="stylesheet" href="https://stevoo.net/theme.css">
+    
+      <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#storage-upgrades-and-recovery" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="/" title="smokemon" class="md-header__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            smokemon
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              storage
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="/" title="smokemon" class="md-nav__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    smokemon
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    readme
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INSTALL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openwrt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenWrt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fleet-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fleet migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    storage
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#inspect-capacity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inspect capacity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrade-in-place" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrade in place
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configure-retention" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configure retention
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configure retention">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#kpi-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        KPI history
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#return-space-to-the-filesystem" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Return space to the filesystem
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    probes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../detector-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    detector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-incident-pivot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    incident pivot (adr)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="storage-upgrades-and-recovery">Storage, upgrades and recovery<a class="headerlink" href="#storage-upgrades-and-recovery" title="Permanent link">&para;</a></h1>
+<p>A node stores recent measurements in memory. SQLite keeps heartbeats, inventory
+changes, incident transitions, evidence and local working state. The hub stores
+received rows and maintains a small set of indexes for live queries. Plan for
+regular heartbeat traffic even when every node is healthy.</p>
+<h2 id="inspect-capacity">Inspect capacity<a class="headerlink" href="#inspect-capacity" title="Permanent link">&para;</a></h2>
+<p>Use the installed paths below or substitute the values of <code>SMOKEMON_DB</code> and
+<code>SMOKEMON_HUB_DB</code> from your deployment.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>smoke<span class="w"> </span>storage<span class="w"> </span>--db<span class="w"> </span>/var/lib/smokemon/node.db
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>smoke<span class="w"> </span>storage<span class="w"> </span>--db<span class="w"> </span>/var/lib/smokemon/hub.db<span class="w"> </span>--tables<span class="w"> </span>--check
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>smoke<span class="w"> </span>storage<span class="w"> </span>--hub-url<span class="w"> </span>https://monitor.example<span class="w"> </span>--json
+</code></pre></div>
+<p>The first command opens SQLite read-only. The second also scans the database
+using SQLite's optional <code>dbstat</code> module, reporting each table with its indexes.
+The optional <code>--check</code> also runs SQLite's read-only <code>quick_check(1)</code>.
+Both scans can take time on large files. Prefer a consistent copy when
+investigating a suspected fault. A failed check or read error gives a nonzero
+exit status. Preserve the original file and its sidecars, avoid compaction and
+verify a backup before trying recovery. A successful quick check covers
+structural consistency only. It cannot verify delivery or completeness. The third reads <code>GET /api/storage</code> from
+the running hub. Use that endpoint for the active retention policy after editing
+the service environment. The local wrapper reflects settings at installation.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What to check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>db_bytes</code>, <code>wal_bytes</code></td>
+<td>Physical main file and write-ahead log. A persistently large WAL can indicate a long-running reader.</td>
+</tr>
+<tr>
+<td><code>logical_bytes</code>, <code>reusable_bytes</code></td>
+<td>SQLite's page count in bytes and space already reusable inside that database.</td>
+</tr>
+<tr>
+<td><code>disk_free_bytes</code>, <code>disk_free_pct</code></td>
+<td>Remaining space on the database filesystem. Below 5% raises a warning, below 1% is critical.</td>
+</tr>
+<tr>
+<td><code>last_ingest_ts</code></td>
+<td>Last accepted batch. A replay also counts, so verify individual nodes with <code>smoke doctor</code>.</td>
+</tr>
+<tr>
+<td><code>last_prune_ts</code>, <code>last_pruned_rows</code></td>
+<td>Last completed hub sweep and rows reclaimed in that pass. A zero count can mean the scan visited only protected rows.</td>
+</tr>
+<tr>
+<td><code>oldest_heartbeat_ts</code></td>
+<td>Oldest retained observation. A silent node's final heartbeat can predate the retention window.</td>
+</tr>
+</tbody>
+</table>
+<p>Timestamps are Unix seconds. A missing timestamp means no observation is available.
+The live endpoint avoids full table scans. It flags a WAL of at least 64 MiB
+and, after a successful sweep, a delay greater than three configured intervals
+or five minutes, whichever is longer.</p>
+<h2 id="upgrade-in-place">Upgrade in place<a class="headerlink" href="#upgrade-in-place" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Schedule a maintenance window. Take and verify a SQLite backup of each store
+   before upgrading. Include the service configuration in a separate protected
+   backup. Use the SQLite backup API for a running store. A plain copy of the
+   main file can miss committed WAL data. If dashboard integrations are
+   configured, include the matching <code>&lt;hub database&gt;.secrets/</code> directory in
+   the protected backup. Pause integration edits during backup. Restore the
+   directory beside the database, owned by the hub user with mode 0700 and
+   files at 0600. The database holds credential references only.</li>
+<li>Check free disk space. The first upgrade rebuilds older incident tables and
+   their indexes inside a transaction. Allow temporary space for the copied data,
+   new indexes and WAL. Test a large upgrade against a disposable backup first.</li>
+<li>Upgrade <strong>all hubs first</strong>, then nodes. The new hub accepts the previous
+   protocol. Older hubs ignore the new database generation and can discard rows
+   from a reimaged node that has reused an old name.</li>
+<li>Verify <code>smoke storage</code>, <code>smoke fleet</code> and a recent heartbeat from each
+   upgraded site. Compare a known incident and its evidence against the backup.
+   If a migration fails, inspect the service journal and available space before
+   retrying. Keep the original database and sidecars together.</li>
+</ol>
+<p>Legacy time-series stores (schema versions 0 and 1) are separate from current
+incident databases. On a normal service startup the older file is set aside
+with an <code>.old-vN</code> suffix. Its raw samples are not imported, and the archive
+continues to occupy disk space. Keep a verified backup before retiring any
+archive. The read-only storage command leaves the selected database in place.</p>
+<p>Existing incident databases retain their row IDs and shipping cursors. The node
+uses SQLite <code>AUTOINCREMENT</code> and reserves IDs through the largest recorded cursor
+even when the local table is empty. Existing senders and pre-upgrade payloads
+share the <code>legacy</code> generation. A fresh database receives a persistent generation
+of its own. Each hub table deduplicates by node, generation and source ID.</p>
+<p>Keep the local database across routine upgrades. A newly generated identity
+cannot recover old unsent data. Restoring a stale node backup over a newer
+database can also reuse IDs within the same generation. Keep the newer database
+available for reconciliation and never clone a live database to another sender
+with the same node name.</p>
+<h2 id="configure-retention">Configure retention<a class="headerlink" href="#configure-retention" title="Permanent link">&para;</a></h2>
+<p>The installer sets <strong>90 days</strong> for raw observations on a fresh hub. Existing
+hubs keep their configured policy. If no hub retention setting is present, the
+hub keeps raw observations indefinitely. To opt in to pruning, set these values
+in <code>/etc/smokemon.env</code> and restart
+<code>smokemon-hub.service</code> after reviewing the cutoff and backup.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>SMOKEMON_HUB_RETENTION_DAYS=90
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>SMOKEMON_HUB_PRUNE_BATCH=1000
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>SMOKEMON_HUB_PRUNE_INTERVAL=60
+</code></pre></div>
+<p>Each pass inspects at most the batch size per shipped table, oldest first. It
+resumes from a saved position and revisits protected rows on subsequent cycles.
+Reduce the batch if ingest latency rises during cleanup. Increase throughput if
+the eligible backlog grows. Setting days to <code>0</code> stops raw data pruning. Shortening
+the window can permanently remove history when the next pass runs.</p>
+<p>The hub preserves each node's newest heartbeat and newest value for every
+inventory key. Both nodes and hubs keep active incidents, their evidence and the
+context of recently ended incidents. A missing probe stays in the unknown state
+until it reports again. Its history stays available even across a long outage.
+If the node has been reimaged, a newer heartbeat from the replacement database
+allows unresolved incidents from the previous installation to age out. This
+does not report a recovery.</p>
+<p>The hub preserves an undelivered recovery or expired rule while the alert tracker
+processes it. Once the last sample expires and alert processing completes, the
+parent transitions can also expire. Incident notes and acknowledgements are
+removed with the last transition. A new maintenance action clears expired
+maintenance entries older than seven days. The hub remembers retired source IDs
+as compact ranges, so retrying an old batch cannot recreate expired history.
+Ingest volume accounting follows its own 14-day window and is cleaned in batches
+during incoming requests.</p>
+<p>Nodes default to a 14-day local window (<code>SMOKEMON_RETENTION_DAYS</code>). A configured
+destination must acknowledge a row before it can age out. With multiple hubs,
+<strong>one acknowledgement suffices</strong>. A secondary hub offline longer than the
+window can miss rows already delivered elsewhere. If every hub is unreachable,
+unsent rows can exceed the age window. Monitor free space and restore delivery.
+Standalone and explicitly excluded tables have no acknowledgement requirement.</p>
+<h3 id="kpi-history">KPI history<a class="headerlink" href="#kpi-history" title="Permanent link">&para;</a></h3>
+<p>From 0.22, the hub builds per-node summaries in <code>kpi_buckets</code> from retained
+heartbeats in batches. A late report contributes once to the interval in which
+the node measured it. Maintenance combines older intervals and expires daily
+summaries after 365 days. This runs independently of <code>SMOKEMON_HUB_RETENTION_DAYS</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Age of report</th>
+<th>Stored resolution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Up to 7 days</td>
+<td>5 minutes</td>
+</tr>
+<tr>
+<td>Over 7 through 90 days</td>
+<td>1 hour</td>
+</tr>
+<tr>
+<td>Over 90 through 365 days</td>
+<td>1 day</td>
+</tr>
+</tbody>
+</table>
+<p>Budget space for both raw data and summaries. <strong>Trends</strong> can show historical
+values after the original heartbeats expire. A replay cutoff inside an
+interval can leave a gap if the underlying reports have expired. Process and
+network snapshots expire with their incident transitions.</p>
+<h2 id="return-space-to-the-filesystem">Return space to the filesystem<a class="headerlink" href="#return-space-to-the-filesystem" title="Permanent link">&para;</a></h2>
+<p>SQLite reuses freed pages automatically. Consider a one-time offline compaction
+only when the filesystem needs the space. The command keeps retained rows,
+delivery receipts and counters. It runs no retention sweep.</p>
+<p>Verify a recent backup, stop the relevant service and close database viewers.
+The command requires an existing local Smokemon database, exclusive access and
+at least twice the logical database size plus 16 MiB free on the filesystem.
+It checks integrity before and after SQLite <code>VACUUM</code> and checkpoints the WAL.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>stop<span class="w"> </span>smokemon-hub.service
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>sudo<span class="w"> </span>-u<span class="w"> </span>smokemon<span class="w"> </span>smoke<span class="w"> </span>storage<span class="w"> </span>--db<span class="w"> </span>/var/lib/smokemon/hub.db<span class="w"> </span>--compact
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>start<span class="w"> </span>smokemon-hub.service
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>smoke<span class="w"> </span>storage<span class="w"> </span>--db<span class="w"> </span>/var/lib/smokemon/hub.db
+</code></pre></div>
+<p>For a node use <code>smokemon.service</code> and <code>/var/lib/smokemon/node.db</code>. Allow time
+for sampling to resume or for senders to drain their backlogs. If compacting
+fails, inspect the error and keep the database and WAL intact. Never manually
+delete a WAL to make room.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.sections", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.js"></script>
+      
+        <script src="https://stevoo.net/map.js"></script>
+      
+    
+  </body>
+</html>

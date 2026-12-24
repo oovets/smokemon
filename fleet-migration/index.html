@@ -1,0 +1,879 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="incident-centric network + host monitoring for the edge — anomalies detected on-node, only incidents and their evidence stored, in stdlib python and ~30 mb of ram. no cloud, no dependencies, nothing to install but python.">
+      
+      
+      
+        <link rel="canonical" href="https://oovets.github.io/smokemon/fleet-migration/">
+      
+      
+        <link rel="prev" href="../operations/">
+      
+      
+        <link rel="next" href="../storage/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>fleet migration - smokemon</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../extra.css">
+    
+      <link rel="stylesheet" href="https://stevoo.net/theme.css">
+    
+      <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#clean-fleet-migration" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="/" title="smokemon" class="md-header__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            smokemon
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              fleet migration
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="/" title="smokemon" class="md-nav__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    smokemon
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    readme
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INSTALL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openwrt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenWrt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fleet migration
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fleet migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-inventory-before-cutover" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Inventory before cutover
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-retire-the-old-collectors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Retire the old collectors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-replace-the-hub-separately" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Replace the hub separately
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-enroll-and-verify-each-wave" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Enroll and verify each wave
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-retry-returning-nodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Retry returning nodes
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Retry returning nodes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#automatically-enroll-the-original-offline-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Automatically enroll the original offline group
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    probes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../detector-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    detector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-incident-pivot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    incident pivot (adr)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="clean-fleet-migration">Clean fleet migration<a class="headerlink" href="#clean-fleet-migration" title="Permanent link">&para;</a></h1>
+<p>Use this procedure to replace the legacy Linux collectors and start a production
+hub with empty databases. Retirement permanently deletes legacy history. Expect
+a monitoring gap between retirement and the first new reports.</p>
+<h2 id="1-inventory-before-cutover">1. Inventory before cutover<a class="headerlink" href="#1-inventory-before-cutover" title="Permanent link">&para;</a></h2>
+<p>Run from the checkout root in Bash. Replace the example Tailscale IPv4 URLs
+and SSH alias. Both hubs must still contain their original inventories.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nv">prod</span><span class="o">=</span>http://100.80.90.10:8765
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nv">lab</span><span class="o">=</span>http://100.80.90.20:8765
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>python3<span class="w"> </span>scripts/migrate_fleet.py<span class="w"> </span>--dry-run<span class="w"> </span>--via<span class="w"> </span>production-hub<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span>--hub<span class="w"> </span><span class="s2">"</span><span class="nv">$prod</span><span class="s2">"</span><span class="w"> </span>--test-hub<span class="w"> </span><span class="s2">"</span><span class="nv">$lab</span><span class="s2">"</span><span class="w"> </span>--probe<span class="w"> </span>--output<span class="w"> </span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/fleet-plan.json"</span>
+</code></pre></div>
+<p><code>--via</code> streams the planner to the production hub. Only the local machine
+writes <code>fleet-plan.json</code> and <code>fleet-plan.csv</code>. Use a new filename on each run.
+Keep both private. Review the CSV and retain the original JSON for every
+phase, including offline returns. An empty replacement hub loses the roster.</p>
+<p>The hub needs Python 3.10+, Nomad and Tailscale. The planner joins the two
+hub inventories with Nomad clients and Tailscale device IDs. A Linux node
+with a heartbeat on <strong>either</strong> hub can enter a wave, including a test-only
+node. Nomad membership alone gives <code>excluded</code>. The hub and OpenWrt bridge
+are <code>separate</code>. Review <code>legacy</code>, <code>test</code>, <code>role</code>, <code>wave</code>, <code>status</code> and <code>reason</code>.</p>
+<ul>
+<li><code>--probe</code> checks online candidates over SSH from the production hub. It
+  requires verified SSH host keys under the node names, non-interactive
+  sudo, systemd, Python 3.10+, matching identity and configuration, and TCP
+  access to the production hub over <code>tailscale0</code>. Skipping probes leaves
+  candidates <code>unchecked</code>, excluded from bulk apply.</li>
+<li>Add <code>--users "$HOME/users.json"</code> for SSH overrides. The file maps exact
+  names to accounts, for example <code>{"edge-07":"operator"}</code>. Default users
+  are <code>aspace</code> on Jetson JP6 and <code>pi</code> on Hailo RPi5 and RPi4.</li>
+<li>Check <code>site</code> and <code>site_source</code>. An assigned test-hub site takes precedence.
+  Other matches use the Nomad Customers registry (<code>customers/config</code>) and
+  <code>~/stadium-edge-v2/scripts/floor_configs/georef.json</code> with direct camera
+  and anchor memberships in <code>scripts/store_days/sites/*.json</code>. Leave
+  ambiguous sites unassigned and resolve them in <strong>Sites &amp; nodes</strong>.</li>
+</ul>
+<h2 id="2-retire-the-old-collectors">2. Retire the old collectors<a class="headerlink" href="#2-retire-the-old-collectors" title="Permanent link">&para;</a></h2>
+<p>Run all apply commands <strong>on the production hub</strong> from the same checkout
+revision. Transfer the private plan and any SSH overrides there first.
+Set <code>prod</code> and <code>lab</code> again in that shell. Retire the periodic Nomad job
+<code>smokemon-install</code>, remove any redeployment trigger and let active children
+finish. Apply checks Nomad again and refuses to proceed while the old job
+or active children remain.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nv">fleet</span><span class="o">=(</span>python3<span class="w"> </span>scripts/migrate_fleet.py<span class="w"> </span>--hub<span class="w"> </span><span class="s2">"</span><span class="nv">$prod</span><span class="s2">"</span><span class="w"> </span>--test-hub<span class="w"> </span><span class="s2">"</span><span class="nv">$lab</span><span class="s2">"</span><span class="w"> </span>--plan<span class="w"> </span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/fleet-plan.json"</span><span class="o">)</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="s2">"</span><span class="si">${</span><span class="nv">fleet</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span>--apply<span class="w"> </span>retire
+</code></pre></div>
+<p>This selects all eligible waves. To limit scope, repeat <code>--only NODE</code> for
+each intended target in retirement and use the matching subset for each
+install wave. Each apply rechecks device identity and probes online targets.
+Inspect individual results even when a batch exits nonzero.</p>
+<p>Retirement disables the old units and removes the standard
+<code>/var/lib/smokemon/node.db</code>, its legacy <code>node.db.old-v0</code> copy and SQLite sidecars, <code>/etc/smokemon.env</code>,
+<code>/etc/smokemon.sha</code>, legacy executable and units. For selected test
+collectors it stops the updater and moves the test installation under
+<code>/var/lib/smokemon-migration/desk/</code>. Keep the private migration directory
+and its <code>intent</code> and <code>retired</code> receipts for retries.</p>
+<h2 id="3-replace-the-hub-separately">3. Replace the hub separately<a class="headerlink" href="#3-replace-the-hub-separately" title="Permanent link">&para;</a></h2>
+<p>The Linux worker never resets the hub. Stop <code>smokemon-hub.service</code> and its
+local <code>smokemon.service</code> collector. Retire the local legacy units. Check the
+configured database paths and delete the old <code>/var/lib/smokemon/hub.db</code>
+and <code>/var/lib/smokemon/node.db</code> plus their <code>-wal</code>, <code>-shm</code> and <code>-journal</code>
+files while stopped. Start fresh with a new hub secret. Reprovision the
+hub's own collector separately if needed.</p>
+<p>Install the approved hub release and <code>/usr/local/bin/smoke-invite</code>. Use
+the same trusted archive for the service and enrollment. Example hub settings
+for direct Tailscale administration follow.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>SMOKEMON_HUB_BIND=100.80.90.10
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>SMOKEMON_PUBLIC_URL=http://100.80.90.10:8765
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>SMOKEMON_ENROLL_ARCHIVE=/usr/local/lib/smokemon.pyz
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>SMOKEMON_WEB_INVITE_ORIGINS=http://100.80.90.10:8765
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>SMOKEMON_INVITE_ADMINS=100.80.90.11
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>SMOKEMON_UPDATE_ADMINS=100.80.90.11
+</code></pre></div>
+<p>Set invite admins explicitly. An empty value restricts issuance to the CLI.
+Omitting the setting retains access for every client of the enabled web
+installer. Restart the hub and check <code>/health</code>. Stage the <a href="../openwrt/">OpenWrt receiver
+and sender</a> separately and verify a fresh router heartbeat.</p>
+<h2 id="4-enroll-and-verify-each-wave">4. Enroll and verify each wave<a class="headerlink" href="#4-enroll-and-verify-each-wave" title="Permanent link">&para;</a></h2>
+<p>Set <code>release</code> to the approved archive's 64-character lowercase SHA-256.
+Run one wave at a time. Review its results before proceeding.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="s2">"</span><span class="si">${</span><span class="nv">fleet</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span>--apply<span class="w"> </span>install<span class="w"> </span>--release<span class="w"> </span><span class="s2">"</span><span class="nv">$release</span><span class="s2">"</span><span class="w"> </span>--wave<span class="w"> </span>pilot
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="s2">"</span><span class="si">${</span><span class="nv">fleet</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span>--apply<span class="w"> </span>install<span class="w"> </span>--release<span class="w"> </span><span class="s2">"</span><span class="nv">$release</span><span class="s2">"</span><span class="w"> </span>--wave<span class="w"> </span>second
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="s2">"</span><span class="si">${</span><span class="nv">fleet</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span>--apply<span class="w"> </span>install<span class="w"> </span>--release<span class="w"> </span><span class="s2">"</span><span class="nv">$release</span><span class="s2">"</span><span class="w"> </span>--wave<span class="w"> </span>rest
+</code></pre></div>
+<p>The pilot takes up to five nodes and the second wave up to twenty. Each
+new enrollment uses a single-use ten-minute code delivered over SSH stdin.
+The controller checks for a live recent heartbeat and an online updater
+reporting the expected digest. Investigate <code>unconfirmed</code> in <strong>Sites &amp; nodes</strong>
+before advancing. Check site, probe coverage and Wi-Fi on the pilot.</p>
+<h2 id="5-retry-returning-nodes">5. Retry returning nodes<a class="headerlink" href="#5-retry-returning-nodes" title="Permanent link">&para;</a></h2>
+<p>Rerun retirement and installation when an offline node returns. For a
+previously blocked node, fix the reported cause and specify both
+<code>--wave return</code> and <code>--only</code>. A changed or ambiguous device identity needs
+separate reconciliation.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nv">retry</span><span class="o">=(</span>--wave<span class="w"> </span><span class="k">return</span><span class="w"> </span>--only<span class="w"> </span>edge-07<span class="w"> </span>--users<span class="w"> </span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/users.json"</span><span class="o">)</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="s2">"</span><span class="si">${</span><span class="nv">fleet</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span>--apply<span class="w"> </span>retire<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">retry</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="s2">"</span><span class="si">${</span><span class="nv">fleet</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span>--apply<span class="w"> </span>install<span class="w"> </span>--release<span class="w"> </span><span class="s2">"</span><span class="nv">$release</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">retry</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span>
+</code></pre></div>
+<h3 id="automatically-enroll-the-original-offline-group">Automatically enroll the original offline group<a class="headerlink" href="#automatically-enroll-the-original-offline-group" title="Permanent link">&para;</a></h3>
+<p>The optional systemd timer checks the original <code>return</code> wave one minute after each
+pass. Use it for an approved group of offline, legacy-only Linux nodes. It
+deletes legacy node data on return. A new Tailscale device, address or SSH
+host key requires separate review. Missing devices do not block other stores.</p>
+<p>On the production hub, use a private cutover directory containing the reviewed
+<code>plan.json</code>, <code>scripts/{migrate_fleet,migrate_returns,migration_node}.py</code> and the
+two <code>deploy/systemd/smokemon-return.*</code> templates. Run as the SSH operator who
+can run <code>sudo -n /usr/local/bin/smoke-invite</code>, read Nomad and use the pinned SSH
+keys without a terminal. The hub's root-owned <code>/usr/local/lib/smokemon.pyz</code> is
+the release source. The controller checks the hub's download against that file
+before retiring any collector, including after future hub upgrades.</p>
+<p>Review the original plan's SHA-256 and offline count before creating a launcher.
+Use a fresh directory per cutover. The following example pins 54 nodes.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nb">set</span><span class="w"> </span>-eu
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>sha256sum<span class="w"> </span>plan.json
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nv">fingerprint</span><span class="o">=</span><span class="k">$(</span>sha256sum<span class="w"> </span>plan.json<span class="w"> </span><span class="p">|</span><span class="w"> </span>cut<span class="w"> </span>-d<span class="s1">' '</span><span class="w"> </span>-f1<span class="k">)</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>cat<span class="w"> </span>&gt;return-online<span class="w"> </span><span class="s">&lt;&lt;EOF</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="s">#!/bin/sh</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="s">set -eu</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="s">cd "$PWD"</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="s">exec /usr/bin/python3 -B -u -m scripts.migrate_returns --plan-sha256 $fingerprint --count 54 "\$@"</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="s">EOF</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>chmod<span class="w"> </span><span class="m">700</span><span class="w"> </span>return-online
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>./return-online
+</code></pre></div>
+<p>The command above reports status. To enable automatic migration after review,
+run the following from the same directory.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>sed<span class="w"> </span>-e<span class="w"> </span><span class="s2">"s|__CUTOVER__|</span><span class="nv">$PWD</span><span class="s2">|g"</span><span class="w"> </span>-e<span class="w"> </span><span class="s2">"s|__USER__|</span><span class="k">$(</span>id<span class="w"> </span>-un<span class="k">)</span><span class="s2">|g"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span>deploy/systemd/smokemon-return.service<span class="w"> </span>&gt;smokemon-return.service
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>sudo<span class="w"> </span>install<span class="w"> </span>-m<span class="w"> </span><span class="m">0644</span><span class="w"> </span>smokemon-return.service<span class="w"> </span>deploy/systemd/smokemon-return.timer<span class="w"> </span>/etc/systemd/system/
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>daemon-reload
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span><span class="nb">enable</span><span class="w"> </span>--now<span class="w"> </span>smokemon-return.timer
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>systemctl<span class="w"> </span>list-timers<span class="w"> </span>smokemon-return.timer
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>journalctl<span class="w"> </span>-u<span class="w"> </span>smokemon-return.service<span class="w"> </span>-n<span class="w"> </span><span class="m">20</span>
+</code></pre></div>
+<p>Up to eight nodes run per pass. Failed attempts back off from one to fifteen
+minutes. Each pass checks for fresh telemetry and a matching updater digest,
+even while an earlier attempt is waiting to retry. <code>return-state.json</code> records
+verified nodes and pending retries. The timer disables itself once the entire
+group is verified. To pause future passes manually, use
+<code>sudo systemctl disable --now smokemon-return.timer</code> and let any running service
+finish. Resume with <code>sudo systemctl enable --now smokemon-return.timer</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.sections", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.js"></script>
+      
+        <script src="https://stevoo.net/map.js"></script>
+      
+    
+  </body>
+</html>

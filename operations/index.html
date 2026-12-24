@@ -1,0 +1,1036 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="incident-centric network + host monitoring for the edge — anomalies detected on-node, only incidents and their evidence stored, in stdlib python and ~30 mb of ram. no cloud, no dependencies, nothing to install but python.">
+      
+      
+      
+        <link rel="canonical" href="https://oovets.github.io/smokemon/operations/">
+      
+      
+        <link rel="prev" href="../openwrt/">
+      
+      
+        <link rel="next" href="../fleet-migration/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>operations - smokemon</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../extra.css">
+    
+      <link rel="stylesheet" href="https://stevoo.net/theme.css">
+    
+      <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#monitoring-a-site-and-its-applications" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="/" title="smokemon" class="md-header__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            smokemon
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              operations
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="/" title="smokemon" class="md-nav__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    smokemon
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    readme
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INSTALL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openwrt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenWrt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    operations
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#install-and-verify" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install and verify
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Install and verify">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#monitoring-store-wi-fi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Monitoring store Wi-Fi
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interpreting-gateway-and-access-point-alarms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interpreting gateway and access point alarms
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reading-the-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the results
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#application-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Application checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#coverage-and-trends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Coverage and trends
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Coverage and trends">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#hardware-and-incident-diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hardware and incident diagnostics
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-a-delayed-reply-on-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce a delayed reply on Linux
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrades-and-fleet-operations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrades and fleet operations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fleet-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fleet migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    probes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../detector-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    detector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-incident-pivot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    incident pivot (adr)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="monitoring-a-site-and-its-applications">Monitoring a site and its applications<a class="headerlink" href="#monitoring-a-site-and-its-applications" title="Permanent link">&para;</a></h1>
+<p>Start with the work the machine should complete. A camera process can stay alive while its
+last frame grows older. Checking the age of the last successful output catches that failure.
+A service check helps explain why it happened.</p>
+<h2 id="install-and-verify">Install and verify<a class="headerlink" href="#install-and-verify" title="Permanent link">&para;</a></h2>
+<p>The installer needs Linux, systemd and Python 3.10 or later. It downloads the selected
+branch, builds a single Python archive and installs <code>smoke</code> on PATH. The hub runs
+<code>smokemon-hub.service</code>. A node runs <code>smokemon.service</code>, which schedules measurements,
+shipping and pruning. A fresh hub binds to its Tailscale IPv4 address if available,
+otherwise to loopback. Use <code>--bind ADDRESS</code> to choose another private interface.
+The built-in dashboard and read API have no authentication. Restrict access to trusted
+operators and use a TLS reverse proxy for HTTPS.</p>
+<p>From a checkout, install a hub and inspect its configuration locally.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>sudo<span class="w"> </span>bash<span class="w"> </span>install.sh<span class="w"> </span>--hub
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>status<span class="w"> </span>smokemon-hub
+</code></pre></div>
+<p>The generated secret stays in <code>/etc/smokemon.env</code>. For a managed deployment, use
+<code>sudo smokemon-fleet --help</code> on the hub. For manual enrollment, transfer just the
+value of <code>SMOKEMON_HUB_SECRET</code> to a protected file on the node. Replace the illustrative
+HTTPS address below with your reverse proxy URL. The shipper also accepts plain HTTP
+to a literal Tailscale IP or loopback. A generic HTTP hostname will be refused by default.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>sudo<span class="w"> </span>bash<span class="w"> </span>install.sh<span class="w"> </span>--node<span class="w"> </span>camera-07<span class="w"> </span>--site<span class="w"> </span>stockholm-west<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>--hub-url<span class="w"> </span>https://monitor.example/ingest<span class="w"> </span>--secret-file<span class="w"> </span>/root/smokemon.key
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>sudo<span class="w"> </span>-u<span class="w"> </span>smokemon<span class="w"> </span>smoke<span class="w"> </span>doctor
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>smoke<span class="w"> </span>doctor<span class="w"> </span>--hub-url<span class="w"> </span>https://monitor.example<span class="w"> </span>--node<span class="w"> </span>camera-07
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>smoke<span class="w"> </span>incidents<span class="w"> </span>--node<span class="w"> </span>camera-07
+</code></pre></div>
+<p>Omit the hub URL and key for a standalone node. Give each node a <strong>globally unique</strong>
+name. The site label groups its reports with related nodes. It does not change the
+node's identity. The node reports its local <code>SMOKEMON_SITE</code> setting.
+An administrator can override it on the hub at <strong>Sites &amp; nodes → Edit site</strong>
+without restarting the agent.</p>
+<p>For several stores, leave <strong>Site</strong> empty in <strong>+ Add nodes</strong>. Run the same
+command on each machine while the code is valid. Give each a unique hostname.
+In <strong>Sites &amp; nodes → Manage sites</strong>, select <strong>Unassigned only</strong>, enter or
+select the stores and <strong>Save changes</strong>. You can also search by node or site.
+The hub saves all edited rows together, including rows hidden by a filter.</p>
+<p>Site assignments apply to incident grouping, alert rules and their preview,
+and the full 24-hour Wi-Fi ranking. Replay shows the assignment in effect
+at the selected time. <strong>Clear</strong> keeps the node unassigned even if it reports
+a site. <strong>Use reported</strong> restores the local setting and groups Wi-Fi
+measurements by the site each heartbeat reported.</p>
+<h3 id="monitoring-store-wi-fi">Monitoring store Wi-Fi<a class="headerlink" href="#monitoring-store-wi-fi" title="Permanent link">&para;</a></h3>
+<p>When Site is empty the ranking uses the node name.
+New installations from a 0.20 hub include the
+Wi-Fi collector. For existing installations update the hub first, then the
+node archive. Earlier reports remain readable with gaps in radio history.</p>
+<p>Open <strong>Wi-Fi</strong> or press <code>g w</code>. The table ranks stores by the share of observed
+active Wi-Fi intervals affected in the last 24 hours. An interval counts
+once if the median signal is below −75 dBm, the link disconnected, the
+instability rule fired, or both gateway and external loss reached 5%.
+The last check excludes gateways known to ignore ping.
+The <strong>Weak samples</strong> column counts individual readings below −75 dBm.
+Check the number of intervals before comparing a recent installation with
+a full day of measurements. A silent node has unknown current quality.
+Standby radios, router client summaries and unmeasured intervals are excluded
+from the ranking.</p>
+<p>Select a node for a day, week or 30 days of history. The chart summarizes
+reports in five-minute, hourly or four-hour buckets. It preserves the
+extremes and uses the median of report medians for the center line. Link
+speed describes the negotiated radio rate. Gateway and external loss come
+from the same routed Wi-Fi interface. When both rise, check local radio
+conditions and the store network first. External loss alone can point
+upstream. A gateway may also limit ICMP replies. These are diagnostic hints.</p>
+<p>Linux samples passively every ten seconds and records one summary with each
+heartbeat, normally every five minutes. Events shorter than one sample
+interval can be missed. Roaming labels are local to the node. Network names
+and raw AP addresses stay on the node. Reports include up to 12 recent
+transitions each and the timeline shows the latest 100. During an outage
+completed summaries queue locally for delivery after reconnection. Unsaved
+samples can be lost when the agent restarts. A gap means missing evidence.
+The <a href="../detector-spec/">detector specification</a> describes the alarm rules.</p>
+<h3 id="interpreting-gateway-and-access-point-alarms">Interpreting gateway and access point alarms<a class="headerlink" href="#interpreting-gateway-and-access-point-alarms" title="Permanent link">&para;</a></h3>
+<p>Open <strong>Overview</strong> to see which gateways ignore ping. Expand <strong>Gateway ping
+filtered or unsupported</strong> to inspect the nodes. A node card can show 100%
+unanswered gateway pings while the external target is reachable. Linux
+nodes learn this behaviour per interface and gateway. If a gateway used to
+answer, the node treats new silence as a change for at least 30 minutes.
+External checks keep running throughout.</p>
+<p>Open the incident to compare measurements taken together. Loss on both
+hops suggests a local problem. Loss beyond a responsive gateway points
+upstream. If neither replies, check for an outage. A normally silent
+gateway gives little evidence about where external packet loss began.
+The OpenWrt sender measures WAN reachability and does not learn a Linux
+gateway profile.</p>
+<p><strong>Access point issue</strong> means at least two affected nodes shared a site,
+gateway and active Wi-Fi access point. Their incidents overlap and began
+within two minutes. Weak signal alone is insufficient. Check the radio
+and its uplink before attributing the problem to the AP itself.</p>
+<p>Linux nodes enrolled with one hub over HTTPS, Tailscale or loopback can
+report a second AP identifier scoped to the assigned site. It becomes
+available after a successful upload. The hub cannot group earlier readings
+by their node-local labels or correlate unassigned sites. Network names
+and raw radio addresses remain on the device.</p>
+<h3 id="reading-the-results">Reading the results<a class="headerlink" href="#reading-the-results" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>smoke doctor</code> opens the local database read-only. It checks recent heartbeats,
+  probe faults, dropped measurements, and, on a node, available tools and delivery
+  acknowledgements. Run as the service user to read protected configuration.</li>
+<li><code>smoke doctor --db /var/lib/smokemon/hub.db --node camera-07</code> checks the node
+  from the hub's perspective. Omit <code>--node</code> to check the whole database.</li>
+<li><code>--hub-url</code> requests the hub's fleet view for the selected node, defaulting to
+  the local node name. Add <code>--db</code> to check both sources. A local acknowledgement
+  proves the shipper received a response. The hub view confirms a recent heartbeat
+  reached that hub. No test incident or notification is sent.</li>
+<li>A zero exit status means the specified monitoring checks passed. Application faults
+  are listed separately by <code>smoke incidents</code>. A first run can precede the initial
+  delivery. If it stays unacknowledged, inspect <code>journalctl -u smokemon</code>, check the
+  destination and key, then repeat the hub check.</li>
+</ul>
+<h2 id="application-checks">Application checks<a class="headerlink" href="#application-checks" title="Permanent link">&para;</a></h2>
+<p>All checks are optional. Set the following in <code>/etc/smokemon.env</code> on the node.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>SMOKEMON_SITE=stockholm-west
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>SMOKEMON_APP_CHECKS_FILE=/etc/smokemon-checks.json
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>SMOKEMON_APP_INTERVAL=30
+</code></pre></div>
+<p>Save the selected checks in the named JSON file. The installer also accepts
+<code>--app-checks /etc/smokemon-checks.json</code>. Use stable names, as the incident signal
+is <code>app.&lt;name&gt;</code>. The check type appears as the entity. Only enable checks that
+match the actual application.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">[</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"last-frame"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"age"</span><span class="p">,</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/run/camera/last-frame"</span><span class="p">,</span><span class="w"> </span><span class="nt">"trip"</span><span class="p">:</span><span class="w"> </span><span class="mi">120</span><span class="p">,</span><span class="w"> </span><span class="nt">"clear"</span><span class="p">:</span><span class="w"> </span><span class="mi">30</span><span class="p">},</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"camera-service"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"service"</span><span class="p">,</span><span class="w"> </span><span class="nt">"unit"</span><span class="p">:</span><span class="w"> </span><span class="s2">"camera.service"</span><span class="p">},</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"process"</span><span class="p">,</span><span class="w"> </span><span class="nt">"comm"</span><span class="p">:</span><span class="w"> </span><span class="s2">"camera-worker"</span><span class="p">},</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"api"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"http"</span><span class="p">,</span><span class="w"> </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"http://127.0.0.1:8080/health"</span><span class="p">,</span><span class="w"> </span><span class="nt">"severity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"crit"</span><span class="p">},</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"queue"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"value"</span><span class="p">,</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/run/camera/queue"</span><span class="p">,</span><span class="w"> </span><span class="nt">"trip"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="nt">"clear"</span><span class="p">:</span><span class="w"> </span><span class="mi">50</span><span class="p">,</span><span class="w"> </span><span class="nt">"max_age_s"</span><span class="p">:</span><span class="w"> </span><span class="mi">90</span><span class="p">},</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"fps"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"value"</span><span class="p">,</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/run/camera/fps"</span><span class="p">,</span><span class="w"> </span><span class="nt">"direction"</span><span class="p">:</span><span class="w"> </span><span class="s2">"-"</span><span class="p">,</span><span class="w"> </span><span class="nt">"trip"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="nt">"clear"</span><span class="p">:</span><span class="w"> </span><span class="mi">15</span><span class="p">,</span><span class="w"> </span><span class="nt">"for_s"</span><span class="p">:</span><span class="w"> </span><span class="mi">60</span><span class="p">}</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="p">]</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Observation</th>
+<th>When the measurement indicates a fault</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>age</code></td>
+<td>Seconds since a regular file's last modification</td>
+<td>Age exceeds <code>trip</code>. Update this file only after useful work succeeds.</td>
+</tr>
+<tr>
+<td><code>value</code></td>
+<td>One finite number in a local regular file, up to 128 bytes</td>
+<td>Above <code>trip</code> by default, below <code>trip</code> with <code>"direction":"-"</code>.</td>
+</tr>
+<tr>
+<td><code>service</code></td>
+<td><code>systemctl is-active</code> for one literal <code>.service</code> unit</td>
+<td>systemd reports inactive.</td>
+</tr>
+<tr>
+<td><code>process</code></td>
+<td>Exact Linux <code>/proc/PID/comm</code>, up to 15 bytes</td>
+<td>No such process is visible to the agent.</td>
+</tr>
+<tr>
+<td><code>http</code></td>
+<td>HTTP(S) GET of the configured path, headers only</td>
+<td>Connection failure or non-2xx response. No redirect is followed.</td>
+</tr>
+</tbody>
+</table>
+<p>For numerical checks <code>clear</code> defaults to <code>trip</code>. Set it further into the healthy
+range to avoid repeated alerts. Binary checks use 1 for failure and 0 for success.
+The default hold is 30 seconds before an incident opens and 60 seconds before it
+closes. Set <code>for_s</code> and <code>clear_for_s</code> per check, or use zero for an immediate
+transition. Severity is <code>warn</code>, <code>error</code> (default), or <code>crit</code>.</p>
+<p>Store input files on a local filesystem readable by the service user. Publish
+numeric files with an atomic rename. A missing, unreadable, malformed or excessively
+old metric (<code>max_age_s</code>) produces a coverage warning and interrupts any pending
+recovery. If a stalled producer itself needs to page someone, add an <code>age</code> check
+to the same file. Do not put credentials in HTTP URLs or check names.</p>
+<p>Application sampling defaults to every 30 seconds with a five-second minimum.
+Keep the interval below <code>SMOKEMON_SIGNAL_STALE_S</code>. Each check may have one read
+in progress. The scheduler collects completed readings every two seconds.
+A stalled worker is flagged after six seconds and cannot accumulate more jobs.
+The config accepts 1–16 distinct checks and up to 64 KiB. Invalid configuration
+disables application sampling and records a fault while host monitoring continues.</p>
+<p>After a change, validate the file, restart and verify fresh results.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>sudo<span class="w"> </span>-u<span class="w"> </span>smokemon<span class="w"> </span>smoke<span class="w"> </span>doctor
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>restart<span class="w"> </span>smokemon
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>sudo<span class="w"> </span>journalctl<span class="w"> </span>-u<span class="w"> </span>smokemon<span class="w"> </span>--since<span class="w"> </span><span class="s2">"-10min"</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>sudo<span class="w"> </span>-u<span class="w"> </span>smokemon<span class="w"> </span>smoke<span class="w"> </span>doctor
+</code></pre></div>
+<h2 id="coverage-and-trends">Coverage and trends<a class="headerlink" href="#coverage-and-trends" title="Permanent link">&para;</a></h2>
+<p>Open <strong>Trends</strong>, select a node and choose <strong>Last 90 days</strong> or <strong>Last year</strong>
+to compare network quality, load and temperatures. Averages use only reports
+that include the measurement. Wi-Fi history here covers the active interface.
+The hub <a href="../storage/#kpi-history">summarizes older readings</a> independently of
+the raw data retention window.</p>
+<p>The existing heartbeat carries the site, names of currently failing probes and the
+number of feeds dropped since the previous heartbeat. From 0.17, <code>ping_loss_pct</code>
+and <code>ping_late_pct</code> average the loss and late percentages for targets other
+than the gateway. The gateway has separate <code>ping_gateway_loss_pct</code> and
+<code>ping_gateway_late_pct</code> fields. <code>ping_rtt_ms</code> is the median of the
+available cycle medians. These summary values use the bounded in-memory samples
+since the last heartbeat, at most one configured heartbeat interval. Each signal
+can contribute at most <code>SMOKEMON_SIGNAL_RING</code> samples. A missing value means no
+sample was available for that interval. Use the incident evidence for target-level
+diagnosis.</p>
+<p>The Linux probe asks the kernel for the route each cycle. It uses the same
+interface for the target and the first hop. Check <code>ping_iface</code>, <code>ping_gateway</code>,
+<code>ping_late_ms</code> and <code>ping_timeout_ms</code> on the heartbeat or incident opening.
+After a route change the next summary only includes new-path samples.
+Historical heartbeats can mix gateway and external measurements. Earlier
+versions did not record reply deadlines, and historical loss cannot be
+reclassified from saved percentages alone.</p>
+<p>In the incident view, shading indicates when an alarm was open. Reopenings
+reuse the same history within the configured window. The full span includes
+closed intervals. Dots show retained readings. A blank interval has no
+saved sample, so it cannot establish a recovery.</p>
+<h3 id="hardware-and-incident-diagnostics">Hardware and incident diagnostics<a class="headerlink" href="#hardware-and-incident-diagnostics" title="Permanent link">&para;</a></h3>
+<p>Open <strong>Hardware</strong> or press <code>g b</code> to find hot nodes by site or platform.
+The hottest sensor may be on the board. Select a node to check individual
+temperatures, CPU and GPU clocks, fan speed, power and throttling where the
+driver reports them. Check the report time before acting on a stale reading.</p>
+<p>On Linux nodes running 0.22 or later, open an incident and expand <strong>Incident
+diagnostics</strong> to compare opening, reopening and recovery. The panel shows up
+to 12 recent snapshots. Older incidents can lack these measurements.</p>
+<ul>
+<li>For ping, Wi-Fi and network faults, compare traffic on the selected interface
+  with recent radio conditions. TCP retransmissions, resets, UDP errors and
+  connection tracking cover the whole node. Other applications can affect them.</li>
+<li>For heat, CPU or I/O pressure, memory or swap incidents, check up to five
+  processes ranked by CPU or resident memory. One fully used core counts as
+  100%. A short incident may lack a second CPU sample, so the list uses
+  resident memory alone. Access limits can hide processes from the service.</li>
+</ul>
+<h3 id="reproduce-a-delayed-reply-on-linux">Reproduce a delayed reply on Linux<a class="headerlink" href="#reproduce-a-delayed-reply-on-linux" title="Permanent link">&para;</a></h3>
+<p>Run <code>bash scripts/check_ping.sh</code> from the checkout as an ordinary user. To
+check an installed archive, pass its path as the first argument. The script
+requires <code>fping</code>, <code>unshare</code>, <code>ip</code>, <code>tc</code>, a kernel with the netem scheduler
+and permission to create user and network namespaces. It checks that it has
+an isolated network containing only loopback before applying any delay.
+The namespace disappears on exit and the check writes no monitoring data.</p>
+<p>With about 110 ms round trips, all 20 replies should be late at the default
+500 ms deadline. Reducing the deadline to 50 ms on the same path should
+give 100% loss. The check then restores the 500 ms deadline and verifies
+both a missed deadline and a recovery.</p>
+<h2 id="upgrades-and-fleet-operations">Upgrades and fleet operations<a class="headerlink" href="#upgrades-and-fleet-operations" title="Permanent link">&para;</a></h2>
+<p>Run the installer again in the same role. Existing settings and credentials are
+retained unless explicitly overridden. New hub installations set
+<code>SMOKEMON_HUB_RETENTION_DAYS=90</code>. Existing configurations and databases keep
+their retention policy. The installed wrapper records storage policy at install
+time. Use <code>smoke storage --hub-url https://monitor.example</code> for the live hub policy
+after manual changes. A node reload (<code>sudo systemctl reload smokemon</code>) updates
+hub destinations and credentials. Restart for other configuration changes.</p>
+<p>The fleet helper previews a redacted plan by default. Check the hub address, node
+names and SSH targets before adding <code>--yes</code>. A normal run keeps configured node
+credentials, destinations and local data. <code>--housekeeping</code> separately opts into
+cleaning old system journals, apt caches and disabled snap revisions.
+<code>--purge-data</code> removes the default node database including unsent observations.</p>
+<p>For a local archive build, run <code>bash scripts/build-pyz.sh</code>. Start the hub with
+<code>dist/smokemon.pyz serve</code> or the agent with <code>dist/smokemon.pyz collect</code>. Use
+<code>dist/smokemon.pyz cli hub</code> to inspect shipping destinations. The installed
+<code>smoke hub</code> shortcut selects the CLI automatically.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.sections", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.js"></script>
+      
+        <script src="https://stevoo.net/map.js"></script>
+      
+    
+  </body>
+</html>

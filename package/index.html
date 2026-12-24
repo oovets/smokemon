@@ -1,0 +1,933 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="incident-centric network + host monitoring for the edge — anomalies detected on-node, only incidents and their evidence stored, in stdlib python and ~30 mb of ram. no cloud, no dependencies, nothing to install but python.">
+      
+      
+      
+        <link rel="canonical" href="https://oovets.github.io/smokemon/package/">
+      
+      
+        <link rel="prev" href="../storage/">
+      
+      
+        <link rel="next" href="../probes/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>package - smokemon</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../extra.css">
+    
+      <link rel="stylesheet" href="https://stevoo.net/theme.css">
+    
+      <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#smokemon-package" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="/" title="smokemon" class="md-header__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            smokemon
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              package
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="/" title="smokemon" class="md-nav__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    smokemon
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    readme
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INSTALL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openwrt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenWrt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fleet-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fleet migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    package
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#starting-the-services" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Starting the services
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#from-measurement-to-incident" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From measurement to incident
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-reaches-disk-and-the-network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What reaches disk and the network
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hub-and-cli" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hub and CLI
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Hub and CLI">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dashboard
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    probes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../detector-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    detector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-incident-pivot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    incident pivot (adr)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="smokemon-package">Smokemon package<a class="headerlink" href="#smokemon-package" title="Permanent link">&para;</a></h1>
+<p>A <strong>node</strong> measures its host and applications, detects incidents and sends changes
+to one or more <strong>hubs</strong>. The hub stores evidence, serves the dashboard and tracks
+operator actions and alert delivery. The <strong>CLI</strong> can read a local SQLite database
+or query a running hub. All three use the Python standard library. See the
+<a href="../INSTALL/">installation guide</a> for Linux tools and service configuration.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>node                                                 hub
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>probes → signals → detect → incidents ┐
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>events, inventory, logs, heartbeats ──┴→ node.db
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>                                         ↓
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>                                        ship ──POST /ingest──→ hub.db
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>                                          ↑                      ↓
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>                                   per-hub receipt       hubapi → dashboard, CLI
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>                                                                → alerts → delivery → outbound
+</code></pre></div>
+<h2 id="starting-the-services">Starting the services<a class="headerlink" href="#starting-the-services" title="Permanent link">&para;</a></h2>
+<p>The installed archive and checkout share the dispatcher in <code>__main__.py</code>.
+Systemd runs <strong>one</strong> <code>smokemon.service</code> per node and <code>smokemon-hub.service</code> on
+the hub. The equivalent entry points from a checkout are below. Set the
+environment for the intended role first.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>python3 -m smokemon collect</code></td>
+<td>Run collection, detection, shipping and local retention together.</td>
+</tr>
+<tr>
+<td><code>python3 -m smokemon serve</code></td>
+<td>Start the hub HTTP server, alert loop and retention worker.</td>
+</tr>
+<tr>
+<td><code>python3 -m smokemon cli --help</code></td>
+<td>List commands available through the installed <code>smoke</code> wrapper.</td>
+</tr>
+<tr>
+<td><code>python3 -m smokemon cli hub</code></td>
+<td>Inspect node destinations. Passing a host can change the configuration.</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_SHIP_INTERVAL=0 python3 -m smokemon ship</code></td>
+<td>Drain once for manual maintenance. A positive interval starts a loop.</td>
+</tr>
+<tr>
+<td><code>python3 -m smokemon prune</code></td>
+<td>Run a manual node retention pass.</td>
+</tr>
+</tbody>
+</table>
+<p>Use <code>serve</code> for the daemon and <code>smoke hub</code> for destination management.
+A bare <code>smokemon.pyz hub</code> still starts the server for older unit files.
+The old <code>collect fast</code> and <code>collect slow</code> arguments both start the full
+collector. Running both duplicates work. Separate shipping and pruning timers
+are unnecessary.</p>
+<h2 id="from-measurement-to-incident">From measurement to incident<a class="headerlink" href="#from-measurement-to-incident" title="Permanent link">&para;</a></h2>
+<ol>
+<li><code>config.py</code> resolves settings, paths and identity. <code>collect.py</code> opens the
+   node database, initializes the schema and shipping cursors, loads baselines,
+   registers optional application rules and restores incident state. SIGHUP
+   reloads hub destinations. Restart the service for application rule changes.</li>
+<li><code>core.run_scheduler()</code> runs callbacks serially on wall-clock boundaries with a
+   stable per-node offset. It skips missed slots. Slow synchronous probes can
+   delay other callbacks. Application checks and network delivery do their I/O
+   on worker threads. See the <a href="../probes/">probe reference</a> for schedules,
+   resources, measurements and failure handling.</li>
+<li><code>signals.py</code> keeps bounded in-memory rings per signal and entity and records
+   coverage gaps. <code>baseline.py</code> learns a centre and deviation from healthy
+   measurements, accounting for elapsed time. <code>detect.py</code> applies rule thresholds,
+   hold times, hysteresis and cooldown using monotonic time. Its output is a list of
+   actions. See the <a href="../detector-spec/">detector specification</a>.</li>
+<li><code>incidents.py</code> assigns each occurrence a UID, handles reopening and persists
+   actions and selected evidence in a transaction. It appends transitions so
+   the shipper can discover changes by increasing row ID. Failed SQLite commits
+   can defer transitions for retry. <code>events.py</code> also records discrete events,
+   such as a kernel OOM kill.</li>
+<li><code>heartbeat.py</code> records liveness, site, disk and agent health, probe faults,
+   dropped measurements and sparse ping summaries. A live heartbeat can coexist
+   with incomplete monitoring. A silent probe or node leaves the status of an
+   unresolved incident unknown. Recovery requires observed evidence.</li>
+</ol>
+<h2 id="what-reaches-disk-and-the-network">What reaches disk and the network<a class="headerlink" href="#what-reaches-disk-and-the-network" title="Permanent link">&para;</a></h2>
+<p>Ordinary high-frequency measurements stay in the rings. At the default five-minute
+interval a quiet node still records about <strong>288 heartbeats per day</strong>. Other writes
+include baseline checkpoints, delivery cursors, changed inventory, events, incident
+transitions and evidence. Optional log capture maintains its own file cursors.</p>
+<ul>
+<li><code>core.py</code> opens SQLite in WAL mode. <code>schema.py</code> derives node and hub definitions
+  for the six replicated tables from <code>_BODY</code> and handles schema upgrades.
+  <code>ext_events</code>, <code>device_facts</code>, <code>incidents</code>, <code>incident_samples</code>, <code>heartbeats</code> and
+  <code>log_excerpts</code> ship by default. Local working state stays on its owner.</li>
+<li><code>ship.tick()</code> checks every ten seconds for a periodic deadline or a new elevated
+  event. Collector errors wait for the periodic run. A single background drain
+  uses its own connection and sends gzip batches with <code>X-Smokemon-Key</code>. A table's
+  cursor advances independently for each destination after HTTP 200 with a JSON
+  acknowledgement of <code>ok: true</code>.</li>
+<li><code>hub.py</code> accepts a batch in one transaction. Each table deduplicates by
+  <code>(node, generation, src_id)</code>. Persistent database generations distinguish a new
+  installation reusing the same node name. <code>storage.py</code> records retired IDs in
+  ranges so a replay cannot recreate pruned rows.</li>
+<li><code>prune.py</code> defaults to 14 days of node history. For replicated rows <strong>one</strong>
+  configured hub's acknowledgement suffices. If every hub is unreachable the
+  backlog can grow beyond that age. Local-only rows have no delivery requirement.
+  <code>storage.py</code> prunes the hub in batches. The installer sets 90 days on fresh hubs.
+  Existing hubs keep their policy. Active and unknown incidents retain evidence.</li>
+<li><code>current.py</code> builds SQLite tables and triggers for the node roster, latest
+  incident transitions and samples awaiting a parent. These indexes let the
+  live views select active incidents independently of the history window.
+  The original transition log remains authoritative.</li>
+</ul>
+<p>Use <code>smoke storage</code> for physical size, WAL and reusable pages. <code>smoke footprint</code>
+estimates row and wire volume from stored records. See
+<a href="../storage/">storage, upgrades and recovery</a> before changing retention
+or running an offline compaction.</p>
+<h2 id="hub-and-cli">Hub and CLI<a class="headerlink" href="#hub-and-cli" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hub.py</code></td>
+<td>HTTP routing, ingest, operator writes, cache and background workers. GETs use a separate read-only SQLite connection.</td>
+</tr>
+<tr>
+<td><code>hubapi.py</code></td>
+<td>Fleet snapshots, incident lists and evidence, overview, trends, inventory, logs, health and Prometheus metrics. Serves the UI shell <code>static/dashboard.html</code> and its modules from <code>static/</code>.</td>
+</tr>
+<tr>
+<td><code>wifiapi.py</code></td>
+<td>Ranks sites for the last day, separates active radio links from standby, and aggregates wireless history and AP changes for <code>static/js/wifi.mjs</code>.</td>
+</tr>
+<tr>
+<td><code>query.py</code>, <code>analyze.py</code></td>
+<td>Reconstruct incidents, load evidence, rank severity and group related occurrences for investigation.</td>
+</tr>
+<tr>
+<td><code>triage.py</code></td>
+<td>Record acknowledgements, comments, causes and maintenance on the hub via the token-protected <code>POST /api/actions</code>. Operator changes leave the node log intact.</td>
+</tr>
+<tr>
+<td><code>alerts.py</code>, <code>delivery.py</code></td>
+<td>Track open incidents, lost contact and incomplete coverage. Queue deliveries per destination and track retries and recoveries.</td>
+</tr>
+<tr>
+<td><code>integrations.py</code>, <code>routing.py</code></td>
+<td>Manage recipients and credentials. Match rules and preview them against seven days of retained observations.</td>
+</tr>
+<tr>
+<td><code>outbound.py</code>, <code>notify.py</code></td>
+<td>Format and send notifications, including the independent environment destination and CLI digests.</td>
+</tr>
+<tr>
+<td><code>cli.py</code>, <code>report.py</code></td>
+<td>Dispatch <code>smoke</code> and render fleet, incident, status and digest views. <code>fleet</code>, <code>incidents</code> and <code>incident</code> support <code>--hub-url</code>.</td>
+</tr>
+<tr>
+<td><code>doctor.py</code></td>
+<td>Check local freshness, coverage and delivery, optionally comparing the hub's latest observation.</td>
+</tr>
+<tr>
+<td><code>footprint.py</code>, <code>storage.py</code></td>
+<td>Estimate collection volume, inspect database capacity and provide explicit maintenance operations.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="dashboard">Dashboard<a class="headerlink" href="#dashboard" title="Permanent link">&para;</a></h3>
+<p>The browser UI has no build step. <code>static/dashboard.html</code> is a shell that loads
+<code>static/dashboard.css</code> and the ES modules in <code>static/js/</code> (entry point
+<code>app.mjs</code>), served by the hub under <code>/static/</code>. Rendering uses Preact and htm,
+vendored unmodified in <code>static/vendor/</code> by <code>scripts/vendor-preact.sh</code>; nothing
+is installed at runtime. One module per tab (<code>overview.mjs</code>, <code>incidents.mjs</code>,
+<code>trends.mjs</code> and so on); <code>incident.mjs</code> and <code>fleet.mjs</code> hold pure render
+functions that tests run under Node (<code>tests/dashboard_js.py</code>). The page is sent
+with a Content-Security-Policy that allows only same-origin scripts, styles and fonts,
+so <code>dashboard.html</code> must not contain inline <code>&lt;script&gt;</code>, <code>&lt;style&gt;</code> or <code>style=</code>.
+Styles that modules set on elements go through the DOM and are allowed.</p>
+<p>The look is a chart recorder: paper and ink, one signal colour for alarms, figures
+on a dark instrument readout and measurements on graph paper. Colours and type
+are CSS custom properties at the top of <code>dashboard.css</code>. The fonts (Archivo,
+IBM Plex Sans and Mono, all OFL) are self-hosted in <code>static/fonts/</code> by
+<code>scripts/vendor-fonts.sh</code>, so the page needs no internet access.
+A dark variant follows the system setting; the header toggle (auto, light,
+dark) overrides it per browser.</p>
+<p>Beyond the tabs: the header chip summarises whether the hub's view can be
+trusted (<code>trust.mjs</code>), <code>/</code> or Ctrl/⌘K opens a command palette and <code>?</code> lists
+the keyboard shortcuts (<code>palette.mjs</code>), problems and incidents can be copied
+as a link, Markdown or text (<code>share.mjs</code>), a node's page adds its inventory and
+governor reductions (<code>node.mjs</code>), and the Alerts tab reads <code>GET /api/alerts</code>
+(<code>alerts.mjs</code>), which reports the notification destination by kind and host
+only, never the full URL. The overview's replay strip (<code>replay.mjs</code>) shows any moment of the
+last day from <code>GET /api/overview?at=</code>, and the time is kept in the URL
+(<code>#overview=&lt;unix seconds&gt;</code>). Loss incidents show where along the route the loss
+sat at first opening (<code>routeTrace</code> in <code>incident.mjs</code>), including the ISP edge
+when the node measures the opt-in <code>hop</code> target.</p>
+<p>For a first investigation, start with <code>smoke doctor</code>, then use
+<code>smoke incidents --scope active</code> and <code>smoke incident UID</code>.
+See <a href="../operations/">operations</a> for site labels, application checks
+and rollout verification.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.sections", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.js"></script>
+      
+        <script src="https://stevoo.net/map.js"></script>
+      
+    
+  </body>
+</html>

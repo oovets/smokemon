@@ -1,0 +1,997 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="incident-centric network + host monitoring for the edge — anomalies detected on-node, only incidents and their evidence stored, in stdlib python and ~30 mb of ram. no cloud, no dependencies, nothing to install but python.">
+      
+      
+      
+        <link rel="canonical" href="https://oovets.github.io/smokemon/probes/">
+      
+      
+        <link rel="prev" href="../package/">
+      
+      
+        <link rel="next" href="../detector-spec/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>probes - smokemon</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../extra.css">
+    
+      <link rel="stylesheet" href="https://stevoo.net/theme.css">
+    
+      <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#node-probes" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="/" title="smokemon" class="md-header__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            smokemon
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              probes
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="/" title="smokemon" class="md-nav__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    smokemon
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    readme
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INSTALL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openwrt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenWrt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fleet-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fleet migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    probes
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    probes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#schedule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schedule
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#signals-and-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signals and evidence
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Signals and evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Network
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wi-fi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wi-Fi
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#host" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Host
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#applications" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Applications
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#inventory-and-logs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inventory and logs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#coverage-and-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Coverage and storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adding-a-probe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adding a probe
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../detector-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    detector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-incident-pivot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    incident pivot (adr)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="node-probes">Node probes<a class="headerlink" href="#node-probes" title="Permanent link">&para;</a></h1>
+<p><code>smokemon.collect</code> starts one scheduler for the node. Most probes expose
+<code>collect(conn)</code> and run synchronously on the scheduler thread. They use Linux
+reads in <code>adapters/</code>, standard library calls and selected system tools.
+<code>apps.Monitor</code> moves application I/O to workers. The scheduler alone evaluates
+their results and updates incident state.</p>
+<h2 id="schedule">Schedule<a class="headerlink" href="#schedule" title="Permanent link">&para;</a></h2>
+<p>The defaults below come from <code>smokemon/config.py</code> and <code>collect._probes()</code>.
+Callbacks run once at startup and then on individual schedules. The scheduler
+adds a stable per-node offset and skips slots missed while work was running.</p>
+<table>
+<thead>
+<tr>
+<th>Callback</th>
+<th>Default interval</th>
+<th>Setting or condition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ping</code>, <code>net</code></td>
+<td>10 s</td>
+<td><code>SMOKEMON_INTERVAL</code></td>
+</tr>
+<tr>
+<td><code>host</code></td>
+<td>30 s</td>
+<td><code>SMOKEMON_HOST_INTERVAL</code></td>
+</tr>
+<tr>
+<td><code>wifi</code></td>
+<td>10 s</td>
+<td><code>SMOKEMON_WIFI_INTERVAL</code> (minimum 1 s). Disable with <code>SMOKEMON_WIFI=0</code>.</td>
+</tr>
+<tr>
+<td>Detector sweep</td>
+<td>60 s</td>
+<td><code>SMOKEMON_PROBE_INTERVAL</code></td>
+</tr>
+<tr>
+<td>Application checks</td>
+<td>30 s</td>
+<td><code>SMOKEMON_APP_INTERVAL</code>, enabled by <code>SMOKEMON_APP_CHECKS_FILE</code>. The scheduler polls workers every 2 s.</td>
+</tr>
+<tr>
+<td><code>inventory</code></td>
+<td>1 h</td>
+<td><code>SMOKEMON_INVENTORY_INTERVAL</code>, enabled by default</td>
+</tr>
+<tr>
+<td><code>logexcerpt</code></td>
+<td>60 s</td>
+<td><code>SMOKEMON_LOGEXCERPT_INTERVAL</code>, requires explicit enablement and paths</td>
+</tr>
+<tr>
+<td>Heartbeat</td>
+<td>5 min</td>
+<td><code>SMOKEMON_HEARTBEAT_INTERVAL</code></td>
+</tr>
+<tr>
+<td>Baseline flush</td>
+<td>15 min</td>
+<td><code>SMOKEMON_BASELINE_FLUSH_S</code></td>
+</tr>
+<tr>
+<td>Shipping</td>
+<td>60 s</td>
+<td><code>SMOKEMON_SHIP_INTERVAL</code>. Every 10 s the scheduler checks for a deadline or elevated event.</td>
+</tr>
+<tr>
+<td>Node prune</td>
+<td>1 day</td>
+<td><code>SMOKEMON_PRUNE_INTERVAL</code>, disabled when retention is zero</td>
+</tr>
+</tbody>
+</table>
+<p>The scheduler checks <code>governor.py</code> before each callback. When an enabled RSS
+or database budget is exceeded, only inventory and log capture are eligible
+to be skipped. The collector records the gap and rate-limits governor events.
+A callback exception marks <code>collector.&lt;name&gt;</code> unavailable. SQLite operational
+errors generate a warning, other exceptions generate a probe error. The next
+successful callback clears the scheduler's own fault. A probe may still report
+missing measurements independently.</p>
+<h2 id="signals-and-evidence">Signals and evidence<a class="headerlink" href="#signals-and-evidence" title="Permanent link">&para;</a></h2>
+<p>A signal name selects the detection rule. The entity identifies the measured
+target, interface or mount. Host-wide signals use the empty string. Keep both
+stable across samples so the baseline and incident history stay connected.</p>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Signal</th>
+<th>Entity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ping.py</code></td>
+<td><code>ping.loss</code>, <code>ping.loss_run</code>, <code>ping.late</code>, <code>ping.rtt_med</code></td>
+<td>Configured target or current first hop</td>
+</tr>
+<tr>
+<td><code>net.py</code></td>
+<td><code>net.err_rate</code></td>
+<td>Interface name, normalized to <code>tailscale</code> for the detected Tailscale interface</td>
+</tr>
+<tr>
+<td><code>wifi.py</code></td>
+<td><code>wifi.rssi</code>, <code>wifi.unstable</code></td>
+<td>Empty, including when roaming</td>
+</tr>
+<tr>
+<td><code>host.py</code></td>
+<td><code>host.temp</code>, <code>host.mem</code>, <code>host.swap</code>, <code>host.psi_cpu</code>, <code>host.psi_io</code></td>
+<td>Empty</td>
+</tr>
+<tr>
+<td><code>host.py</code></td>
+<td><code>disk.used_pct</code>, <code>disk.inode_used_pct</code></td>
+<td>Mount point</td>
+</tr>
+<tr>
+<td><code>apps.py</code></td>
+<td><code>app.&lt;name&gt;</code></td>
+<td>Check type</td>
+</tr>
+</tbody>
+</table>
+<h3 id="network">Network<a class="headerlink" href="#network" title="Permanent link">&para;</a></h3>
+<p><code>ping.py</code> asks the kernel for the route to the first public target IP on
+each cycle. This uses <code>ip -j route get</code> under the collector's user ID.
+If no public IP is configured, the lookup uses a local target or a representative
+Internet route for automatic gateway discovery. The lookup sends no packets.
+The fallback for IPv4 is the active default route with the lowest metric
+in <code>/proc/net/route</code>. <code>SMOKEMON_GATEWAY</code> overrides the first hop. A single
+<code>fping -C</code> command binds all targets, including <code>gw</code>, to the selected interface
+with <code>-I</code> when known. A route change starts a new summary window and interrupts
+pending detection and recovery holds. <code>smoke doctor</code> can display the selected path
+without starting a ping cycle.</p>
+<p>The default period between packets is 50 ms. Replies above
+<code>SMOKEMON_PING_LATE_MS</code> (50 ms) through <code>SMOKEMON_PING_TIMEOUT_MS</code> (500 ms)
+count as late. A missed deadline counts as loss. Both percentages use the
+number of packets sent as the denominator. The median includes all received
+replies within the timeout. A complete line of dashes means 100% loss.
+Missing or invalid results and interrupted runs with uncertain timeouts
+produce a <code>ping-unmeasured</code> event. Valid replies from other targets still
+contribute. Each incident can store up to four same-cycle observations,
+including the gateway when measured. This adds no network requests.</p>
+<p><code>net.py</code> converts interface errors and drops into a per-second rate. It seeds
+a new reference after a counter reset.</p>
+<h3 id="wi-fi">Wi-Fi<a class="headerlink" href="#wi-fi" title="Permanent link">&para;</a></h3>
+<p>The Linux agent reads the routed wireless interface with <code>iw dev … link</code>.
+When another interface carries traffic, it can also report a connected spare
+radio. A single two-second budget covers the link and station reads. The
+collector never initiates a wireless scan. It distinguishes missing adapters,
+disabled collection, unavailable measurements and an observed disconnection.
+If a previously active Wi-Fi link drops along with its route, the agent keeps
+tracking that outage. Standby and unknown paths cannot trigger or clear alarms.</p>
+<p>Each heartbeat includes one compact summary. It carries current, minimum,
+median and maximum RSSI and negotiated TX link rate, frequency in MHz,
+optional noise in dBm, and counts of valid and weak RSSI readings (below
+−75 dBm). Link rate describes the radio connection, not application throughput.
+Packet, retry and failure deltas use matching station counters on the same
+association and route role. A reset or observation gap starts a fresh reference.
+Missing measurements stay unknown. A bounded in-memory history covers the
+default five-minute interval and retains at most 360 observations.</p>
+<p>The last 12 link events per report include direct AP changes, observed
+disconnections and reconnections. Reconnecting on a different AP records one
+reconnection with both AP labels. Gaps estimate elapsed time between polls.
+Shorter outages can be missed. Nearby gateway loss is included only when the
+same interface was measured in the previous 15 seconds. The node omits SSIDs
+and replaces each BSSID with a per-node label based on the local machine ID.
+Labels reset at process restart if the machine ID is unavailable.</p>
+<h3 id="host">Host<a class="headerlink" href="#host" title="Permanent link">&para;</a></h3>
+<p><code>host.py</code> measures memory, swap, temperature, pressure stall information (PSI)
+and filesystem capacity. It records OOM kills and hardware throttling as
+discrete events. Raspberry Pi throttle bits are checked every five minutes and
+storage wear hourly when supported. <code>host.last()</code> exposes recent health and
+agent resource observations for the heartbeat without repeating those reads.</p>
+<h3 id="applications">Applications<a class="headerlink" href="#applications" title="Permanent link">&para;</a></h3>
+<p><code>apps.configure()</code> validates up to 16 checks and registers their rules with
+<code>detect.register_app_rule()</code> before restoring open incidents. <code>age</code> measures
+seconds since a file was modified. <code>value</code> reads one finite number from a file,
+with optional freshness and direction settings. <code>process</code> matches a Linux
+process name, <code>service</code> checks a systemd unit and <code>http</code> sends a GET and
+accepts 2xx responses without following redirects.</p>
+<p>Each check has at most one worker in flight. Results carry both wall time and
+monotonic time. The scheduler rejects late results, records unavailable checks
+and interrupts pending holds on missing data. For example, an unreadable queue
+file gives no queue measurement. An HTTP 503 is an observed endpoint failure.
+See <a href="../operations/">operations</a> for a complete configuration.</p>
+<h3 id="inventory-and-logs">Inventory and logs<a class="headerlink" href="#inventory-and-logs" title="Permanent link">&para;</a></h3>
+<p><code>inventory.py</code> emits <code>device_facts</code> when a device, OS or network fact changes.
+It seeds its comparison from the database on startup. <code>logexcerpt.py</code> seeds
+new file cursors at EOF and normally captures new text only after elevated
+events. The default cap is 16 KiB per file per capture. The excerpt carries
+the triggering event's UID when available. Redaction covers common credential
+patterns and cannot guarantee that all sensitive content is removed. Choose
+log paths accordingly.</p>
+<h2 id="coverage-and-storage">Coverage and storage<a class="headerlink" href="#coverage-and-storage" title="Permanent link">&para;</a></h2>
+<p><code>signals.py</code> bounds the registry and reserves capacity for host, root disk
+and configured application signals. Ring samples stay in memory until selected
+as incident evidence or summarized. The heartbeat persists dropped measurements
+for the interval, active probe fault names and summaries of available ping cycles.
+The loss summary is the mean of target-cycle percentages. The RTT summary is
+the median of target-cycle medians. A gap does not contribute a zero.</p>
+<p>A quiet node also writes local baseline checkpoints and delivery cursors.
+Use <code>smoke doctor</code> to check observed coverage and <code>smoke storage</code> to inspect
+database growth. See the <a href="../storage/">storage guide</a> for retention.</p>
+<h2 id="adding-a-probe">Adding a probe<a class="headerlink" href="#adding-a-probe" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Choose a stable signal and entity and document units. Set a bound on I/O,
+   execution time and entity count. Move potentially blocking application work
+   off the scheduler. Keep SQLite connections on their owning threads.</li>
+<li>On the scheduler, call <code>incidents.evaluate(conn, signal, entity, value, ts)</code>
+   for each observation. Pass <code>None</code> for a known gap. For a required measurement,
+   use <code>signals.report_probe(name, reason)</code> and clear it with
+   <code>signals.report_probe(name, None)</code> once observed again.</li>
+<li>Declare the signal kind in <code>detect.SIGNAL_KINDS</code> and specify the rule in
+   <code>detect.RULES</code> if needed. Test a breach, a missing sample during a hold,
+   a recovery and a restart. Keep detection and UID creation in their existing
+   modules. See the <a href="../detector-spec/">detector specification</a>.</li>
+<li>Register the callback in <code>collect._probes()</code>, add settings in <code>config.py</code>
+   and update configuration documentation. Decide whether the governor may
+   defer the work. Test with local fixtures and check the heartbeat for drops.</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.sections", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.js"></script>
+      
+        <script src="https://stevoo.net/map.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,1574 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="incident-centric network + host monitoring for the edge — anomalies detected on-node, only incidents and their evidence stored, in stdlib python and ~30 mb of ram. no cloud, no dependencies, nothing to install but python.">
+      
+      
+      
+        <link rel="canonical" href="https://oovets.github.io/smokemon/INSTALL/">
+      
+      
+        <link rel="prev" href="..">
+      
+      
+        <link rel="next" href="../openwrt/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>install - smokemon</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../extra.css">
+    
+      <link rel="stylesheet" href="https://stevoo.net/theme.css">
+    
+      <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#installing-smokemon" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="/" title="smokemon" class="md-header__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            smokemon
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              install
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="/" title="smokemon" class="md-nav__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    smokemon
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    readme
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#try-it-locally-on-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try it locally on Linux
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#install-the-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install the service
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#add-linux-nodes-using-a-group-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add Linux nodes using a group code
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#update-all-nodes-from-the-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Update all nodes from the dashboard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adaptive-wi-fi-band-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adaptive Wi-Fi band selection
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openwrt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenWrt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fleet-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fleet migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    probes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../detector-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    detector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-incident-pivot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    incident pivot (adr)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="installing-smokemon">Installing Smokemon<a class="headerlink" href="#installing-smokemon" title="Permanent link">&para;</a></h1>
+<p>A node runs a single systemd service for sampling, local detection, delivery and
+retention. A hub receives reports and hosts the dashboard. Both roles use Python's
+standard library. A node also needs <code>fping</code> for network probes and <code>iw</code> for Wi-Fi.</p>
+<p>On a small OpenWrt router, use the <a href="../openwrt/">lightweight router node</a>.
+It uses procd and ucode on the router and runs detection on the hub host.</p>
+<p>For an in-place upgrade, read <a href="../storage/">Storage, upgrades and recovery</a>.
+For a complete reset with individual node keys, use the
+<a href="../fleet-migration/">fleet migration dry run</a> before retiring the legacy agents.</p>
+<h2 id="try-it-locally-on-linux">Try it locally on Linux<a class="headerlink" href="#try-it-locally-on-linux" title="Permanent link">&para;</a></h2>
+<p>Use Python 3.10 or later. From a checkout, run these commands in one terminal.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>sudo<span class="w"> </span>apt<span class="w"> </span>install<span class="w"> </span>fping<span class="w"> </span>iw
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>python3<span class="w"> </span>-m<span class="w"> </span>smokemon.collect
+</code></pre></div>
+<p>Open another terminal in the same checkout.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>python3<span class="w"> </span>-m<span class="w"> </span>smokemon.cli<span class="w"> </span>doctor
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>python3<span class="w"> </span>-m<span class="w"> </span>smokemon.cli<span class="w"> </span>status
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>python3<span class="w"> </span>-m<span class="w"> </span>smokemon.cli<span class="w"> </span>incidents
+</code></pre></div>
+<p>Keep the collector running until the first heartbeat appears. Press Ctrl-C to stop it.
+Normal samples stay in memory. At the default cadence, a quiet node produces about
+288 heartbeat rows per day, periodically checkpoints its baseline and records changes
+in device facts. A confirmed incident adds transitions and a bounded evidence window.</p>
+<h2 id="install-the-service">Install the service<a class="headerlink" href="#install-the-service" title="Permanent link">&para;</a></h2>
+<p>The installer downloads the selected GitHub branch (default <code>main</code>), builds
+<code>/usr/local/lib/smokemon.pyz</code> and installs <code>/usr/local/bin/smoke</code>. It can install
+missing OS packages with apt. The following example sets up a standalone node.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://raw.githubusercontent.com/oovets/smokemon/main/install.sh<span class="w"> </span>-o<span class="w"> </span>install-smokemon.sh
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>sudo<span class="w"> </span>bash<span class="w"> </span>install-smokemon.sh<span class="w"> </span>--node<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>hostname<span class="k">)</span><span class="s2">"</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>sudo<span class="w"> </span>-u<span class="w"> </span>smokemon<span class="w"> </span>smoke<span class="w"> </span>doctor
+</code></pre></div>
+<p>For a fleet, download the script as above on each host. Run this command on the hub.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>sudo<span class="w"> </span>bash<span class="w"> </span>install-smokemon.sh<span class="w"> </span>--hub
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>status<span class="w"> </span>smokemon-hub
+</code></pre></div>
+<p>The installer reuses an existing secret or generates one in <code>/etc/smokemon.env</code>.
+A fresh hub binds to its Tailscale IPv4 address if available, otherwise to
+<code>127.0.0.1</code>. Select a private interface explicitly with <code>--bind ADDRESS</code>.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>The built-in server uses HTTP on port 8765. Reads, including incident evidence,
+are unauthenticated. Restrict access to trusted operators. Use a TLS reverse
+proxy for HTTPS and keep the built-in server off the public internet.</p>
+</div>
+<p>To provision a node manually, provide the hub secret in a protected file on the
+node. Substitute your own HTTPS proxy URL or the hub's literal Tailscale address
+with <code>http://</code> and port 8765. A plain HTTP hostname fails transport validation
+by default.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>sudo<span class="w"> </span>bash<span class="w"> </span>install-smokemon.sh<span class="w"> </span>--node<span class="w"> </span>camera-07<span class="w"> </span>--site<span class="w"> </span>stockholm-west<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span>--hub-url<span class="w"> </span>https://monitor.example/ingest<span class="w"> </span>--secret-file<span class="w"> </span>/root/smokemon.key
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>sudo<span class="w"> </span>-u<span class="w"> </span>smokemon<span class="w"> </span>smoke<span class="w"> </span>doctor
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>smoke<span class="w"> </span>doctor<span class="w"> </span>--hub-url<span class="w"> </span>https://monitor.example<span class="w"> </span>--node<span class="w"> </span>camera-07
+</code></pre></div>
+<p>Run <code>smoke fleet live</code> on the hub. Its dashboard is served at <code>/</code>.
+The node service is <code>smokemon.service</code> and the hub service is <code>smokemon-hub.service</code>.
+Their respective databases are <code>/var/lib/smokemon/node.db</code> and
+<code>/var/lib/smokemon/hub.db</code>. Reinstalling the same role preserves custom settings
+unless you pass explicit overrides.</p>
+<p>See <a href="../operations/">Monitoring a site and its applications</a> for fleet rollout,
+age-of-data, queue, FPS, HTTP, process and service checks. The
+<a href="../detector-spec/">detector specification</a> documents the thresholds, evidence
+and state machine. See the <a href="../adr/0001-incident-pivot/">design decision</a> for
+the reasoning behind selective persistence.</p>
+<h2 id="add-linux-nodes-using-a-group-code">Add Linux nodes using a group code<a class="headerlink" href="#add-linux-nodes-using-a-group-code" title="Permanent link">&para;</a></h2>
+<p>A hub can distribute its own packaged release to new nodes on Tailscale. Each node
+needs a unique hostname, Linux with systemd, a working <code>tailscale0</code> route to the
+hub, curl and administrator access. The script installs missing dependencies
+using apt. On other distributions install Python 3.10+, fping, iproute2 and iw
+before running it.</p>
+<p><strong>Once on the hub</strong>, enable the installer by adding the following to the hub
+environment file. Substitute the hub's actual Tailscale IPv4 address and the
+absolute path to its trusted, root-owned zipapp. Bind the server to that address.
+The installer and archive are readable by peers that can reach the hub. Restrict
+access to trusted devices and keep credentials out of the archive.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>SMOKEMON_HUB_BIND=100.80.90.10
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>SMOKEMON_PUBLIC_URL=http://100.80.90.10:8765
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>SMOKEMON_ENROLL_ARCHIVE=/usr/local/lib/smokemon.pyz
+</code></pre></div>
+<p>Restart <code>smokemon-hub</code> after changing those settings. An unset
+<code>SMOKEMON_ENROLL_ARCHIVE</code> disables the download and enrollment routes.
+Previously enrolled nodes can continue sending data.</p>
+<p><strong>To issue codes in the private dashboard</strong>, set both variables below in the
+hub environment file and restart <code>smokemon-hub</code>. List the exact HTTP origins
+you open in the browser, including the port. For <code>SMOKEMON_INVITE_ADMINS</code>,
+list the direct Tailscale IPv4 addresses of the devices allowed to add nodes.
+This example grants that permission to a Mac at <code>100.80.90.11</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>SMOKEMON_WEB_INVITE_ORIGINS=http://monitor:8765,http://100.80.90.10:8765
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>SMOKEMON_INVITE_ADMINS=100.80.90.11
+</code></pre></div>
+<p>Only listed devices see <strong>+ Add nodes</strong> and can generate a command. Connect
+directly over Tailscale. Keep shared devices and proxies off this list.
+Nodes can redeem a valid code without being administrators. Fleet updates,
+site edits and <a href="#direct-operator-access">direct operator access</a> have separate permissions.</p>
+<p><strong>Always set <code>SMOKEMON_INVITE_ADMINS</code> in production.</strong> For compatibility,
+omitting it lets anyone who can reach an enabled installer on a listed origin
+generate codes. To restrict code generation to the hub CLI while keeping other
+dashboard actions, set <code>SMOKEMON_INVITE_ADMINS=</code> explicitly. Removing all
+origins also disables the other device-authorized dashboard actions.</p>
+<p><strong>For each group</strong>, open <strong>Overview</strong> or <strong>Sites &amp; nodes</strong> and select
+<strong>+ Add nodes</strong>. Set a node limit, duration and optional site, then choose
+<strong>Generate command</strong> and <strong>Copy command</strong>. Run the same line on each node.
+It includes the group code and runs unattended as root or via <code>sudo -n</code>.
+If sudo requires a password, the command stops immediately. Run it from
+a root shell or authenticate with <code>sudo -v</code> first in the same terminal.</p>
+<p><strong>Keep the command private.</strong> It may remain in clipboard and shell history.
+Closing the dialog clears its contents. The code remains valid until its
+deadline or usage limit. Generating another command preserves existing ones.</p>
+<p><strong>For a rollout across stores</strong>, leave <strong>Site</strong> empty and reuse the command
+within that limit. On an <a href="#update-all-nodes-from-the-dashboard">administrator device</a>,
+open <strong>Sites &amp; nodes → Manage sites</strong> after the nodes appear. Filter by
+<strong>Unassigned only</strong>, enter or select a store for each node and choose <strong>Save changes</strong>.
+For a single node use <strong>Edit site</strong> on its card. The hub remembers assignments
+across reports and restarts. <strong>Clear</strong> leaves a node unassigned.
+<strong>Use reported</strong> follows the node's own site again. Neither action requires
+reinstalling the agent or issuing another code.</p>
+<p><strong>For a hidden prompt instead</strong>, run <code>sudo smoke-invite</code> on the hub.
+Both methods default to ten nodes within 60 minutes. For a smaller group
+with a site label, run <code>sudo smoke-invite --uses 5 --minutes 30 --site west</code>.
+Run the printed command in an interactive terminal on each node and enter
+the code when prompted. For the example address above, the command is</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>curl<span class="w"> </span>-qfsS<span class="w"> </span>--noproxy<span class="w"> </span><span class="s1">'*'</span><span class="w"> </span>--interface<span class="w"> </span>tailscale0<span class="w"> </span>http://100.80.90.10:8765/install<span class="w"> </span><span class="p">|</span><span class="w"> </span>sudo<span class="w"> </span>bash
+</code></pre></div>
+<p>Both methods use the short hostname. To override a duplicate name, add
+<code>--node camera-07</code> after <code>--code-file /dev/fd/3</code> in the dashboard command
+or replace <code>sudo bash</code> with <code>sudo bash -s -- --node camera-07</code> in the
+interactive command. The installer verifies
+the archive checksum, creates a private node key, enables <code>smokemon-node.service</code>
+and waits for a heartbeat acknowledgement. Look for <code>OK</code> and the node link.
+Re-running checks the installation and preserves its data and configuration.
+It also installs the optional updater when enabled on the hub. Use the
+dashboard to upgrade the collector itself. For diagnosis run
+<code>sudo -u smokemon-node smoke-node doctor</code>. The agent, configuration and data
+are in <code>/usr/local/lib/smokemon-node.pyz</code>, <code>/etc/smokemon-node.env</code> and
+<code>/var/lib/smokemon-node/</code>. A failed registration can be retried with the same
+command. Keep the pending key in <code>/etc/.smokemon-node.pending</code> private.</p>
+<p>Earlier enrollments retain the <code>smokemon-desk</code> service, account, paths and
+<code>smoke-desk</code> command, even when resuming an interrupted registration.
+The installer refuses to replace an enrollment for another hub or choose
+between two existing enrollment layouts on one host.</p>
+<p>On the hub, <code>sudo smoke-invite --list</code> shows remaining places and enrolled
+names. <code>sudo smoke-invite --close</code> closes all outstanding codes and leaves
+existing keys active. <code>sudo smoke-invite --revoke camera-07</code> disables that
+node's individual key and reserves its name. Legacy shared credentials retain
+their original permissions.</p>
+<h2 id="update-all-nodes-from-the-dashboard">Update all nodes from the dashboard<a class="headerlink" href="#update-all-nodes-from-the-dashboard" title="Permanent link">&para;</a></h2>
+<p>The button under <strong>Sites &amp; nodes</strong> distributes the archive currently
+installed on the hub. Build it with <code>bash scripts/build-pyz.sh</code> and deploy
+that artifact to the hub first. Use the same root-owned, read-only-to-the-hub
+file for the hub service and <code>SMOKEMON_ENROLL_ARCHIVE</code>. Restart the hub after
+publishing it. A change to Git alone has no effect on a running fleet.</p>
+<p>Enable the private dashboard installer and its exact origins above. Add the
+Tailscale IPv4 addresses of trusted administrator devices to the hub environment
+and restart the hub. Each listed device can authorize an update in one click
+and edit site assignments, which affect alert routing.
+Use direct connections. Keep proxies and shared devices off this list.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>SMOKEMON_UPDATE_ADMINS=100.80.90.11
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>SMOKEMON_UPDATE_LEGACY=old-node=100.80.90.12,openwrt=100.80.90.10
+</code></pre></div>
+<p>The second line is only for nodes still using the hub's shared key. Specify
+the exact node name and the source IP the hub sees. An OpenWrt receiver on
+the hub uses the receiver's local address. Individually enrolled Linux nodes
+authenticate with their own key and need no entry. Revoked keys cannot poll.</p>
+<p>New installations from <strong>+ Add nodes</strong> automatically enable the updater.
+For an existing <code>smokemon-node</code> or <code>smokemon-desk</code> installation with a single hub, run the
+interactive installer once more. It keeps the current node key and skips the
+code prompt. Other layouts need to be migrated separately. For routers see
+<a href="../openwrt/#optional-fleet-updates">OpenWrt fleet updates</a>.</p>
+<p>Select <strong>Update all nodes</strong> once. Expand <strong>Node status</strong> to compare installed
+and target checksums. <strong>No updater</strong> means the node has yet to register a
+compatible updater, lacks a matching package or no longer has access.
+The hub queues changed packages only. Up to three jobs run at a time.
+Offline updaters check back after reconnecting. A new archive needs a new
+click. Repeating the action retries failures and skips current packages.</p>
+<p>Linux checks about every 90 seconds over <code>tailscale0</code>. The timer replaces only
+the node archive (<code>/usr/local/lib/smokemon-node.pyz</code> or the earlier
+<code>/usr/local/lib/smokemon-desk.pyz</code>) after verifying SHA-256. It keeps one previous
+archive, restarts the unprivileged collector and checks for a new local
+heartbeat. Failed startup or a swap interrupted by a reboot triggers rollback.
+Check fleet liveness separately for successful delivery. Monitor the helper
+with <code>journalctl -u smokemon-update.service</code>. To opt out, disable and stop
+<code>smokemon-update.timer</code>. Let any active update finish. The helper and units
+are maintained by the installer, independently of collector updates.</p>
+<h2 id="adaptive-wi-fi-band-selection">Adaptive Wi-Fi band selection<a class="headerlink" href="#adaptive-wi-fi-band-selection" title="Permanent link">&para;</a></h2>
+<p>On an enrolled Linux node, an optional systemd worker can compare 2.4 and
+5 GHz on the same store network. Each trial briefly interrupts Wi-Fi. Test
+one node first. Ordinary collector installs and dashboard updates leave
+radio control off. The worker uses a separately installed copy of the
+archive, with access to the supplicant through the service's supplementary
+<code>netdev</code> group. The collector keeps its existing permissions.</p>
+<p>The worker expects <code>smokemon-node.service</code>, systemd, <code>ip</code>, <code>flock</code>, and
+<code>wpa_cli</code> with control socket access for <code>netdev</code>. It needs two enabled
+<code>wpa_supplicant</code> profiles for the same SSID with matching key management,
+distinct priorities, no BSSID pin and a separate <code>freq_list</code> for each band.
+It only tests from the preferred profile. If the link degrades on fallback,
+the worker tries to return to the preferred band without swapping priorities.
+For hidden networks, set <code>scan_ssid=1</code> on both profiles. The worker sends
+directed probes through <code>/run/wpa_supplicant/&lt;interface&gt;</code>.
+Single profiles, NetworkManager-managed links and OpenWrt are outside this
+worker's scope. Use a numeric primary hub address with a reachable <code>/health</code>
+endpoint, the gateway and an external ping target. A driver that omits failed
+transmission counters cannot supply enough evidence for a trial.</p>
+<ol>
+<li>Build a reviewed archive with <code>bash scripts/build-pyz.sh</code>. Update the
+   worker, collector and hub to 0.24.1 or later for return status on <strong>Wi-Fi</strong>. Copy
+   <code>dist/smokemon.pyz</code>, <code>scripts/install-band.sh</code> and the two
+   <code>deploy/systemd/smokemon-band.*</code> files to the node, preserving the layout.</li>
+<li>Preview the local measurements as the collector account. The following
+   command uses the default enrolled node paths and intervals. The preview
+   reads SQLite only, so it does not check radio availability or cooldown.</li>
+</ol>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="w">   </span>sudo<span class="w"> </span>-u<span class="w"> </span>smokemon-node<span class="w"> </span>env<span class="w"> </span><span class="nv">SMOKEMON_DB</span><span class="o">=</span>/var/lib/smokemon-node/node.db<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">     </span><span class="nv">SMOKEMON_NODE</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span>sudo<span class="w"> </span>sed<span class="w"> </span>-n<span class="w"> </span><span class="s1">'s/^SMOKEMON_NODE=//p'</span><span class="w"> </span>/etc/smokemon-node.env<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">     </span>/usr/bin/python3<span class="w"> </span>-IB<span class="w"> </span>/usr/local/lib/smokemon-node.pyz<span class="w"> </span>band<span class="w"> </span>plan
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="w">   </span><span class="sb">```</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="m">3</span>.<span class="w"> </span>From<span class="w"> </span>the<span class="w"> </span>directory<span class="w"> </span>containing<span class="w"> </span>the<span class="w"> </span>copied<span class="w"> </span>files,<span class="w"> </span>install<span class="w"> </span>or<span class="w"> </span>refresh<span class="w"> </span>the
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="w">   </span>worker.<span class="w"> </span>The<span class="w"> </span>timer<span class="w"> </span>evaluates<span class="w"> </span><span class="nb">local</span><span class="w"> </span>heartbeats<span class="w"> </span>approximately<span class="w"> </span>every<span class="w"> </span>two<span class="w"> </span>minutes.
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="sb">```</span>bash
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="w">   </span>sudo<span class="w"> </span>bash<span class="w"> </span>scripts/install-band.sh<span class="w"> </span>dist/smokemon.pyz
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="w">   </span>systemctl<span class="w"> </span>status<span class="w"> </span>smokemon-band.timer
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="w">   </span>journalctl<span class="w"> </span>-u<span class="w"> </span>smokemon-band.service<span class="w"> </span>-n<span class="w"> </span><span class="m">25</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="w">   </span><span class="sb">```</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>Starting<span class="w"> </span>a<span class="w"> </span>trial<span class="w"> </span>requires<span class="w"> </span>at<span class="w"> </span>least<span class="w"> </span><span class="m">30</span><span class="w"> </span>minutes<span class="w"> </span>of<span class="w"> </span>consecutive<span class="w"> </span>degraded
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>reports<span class="w"> </span>on<span class="w"> </span>the<span class="w"> </span>same<span class="w"> </span>active<span class="w"> </span>radio,<span class="w"> </span>AP<span class="w"> </span>and<span class="w"> </span>route.<span class="w"> </span>The<span class="w"> </span>aggregate<span class="w"> </span>and<span class="w"> </span>every
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>report<span class="w"> </span>must<span class="w"> </span>qualify.<span class="w"> </span>One<span class="w"> </span>good<span class="w"> </span>report<span class="w"> </span>resets<span class="w"> </span>the<span class="w"> </span>streak.<span class="w"> </span>At<span class="w"> </span>the<span class="w"> </span>default
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>interval<span class="w"> </span>this<span class="w"> </span>takes<span class="w"> </span>six<span class="w"> </span>five-minute<span class="w"> </span>reports.<span class="w"> </span>Custom<span class="w"> </span>heartbeat<span class="w"> </span>intervals
+<a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a>from<span class="w"> </span><span class="m">60</span><span class="w"> </span>to<span class="w"> </span><span class="m">600</span><span class="w"> </span>seconds<span class="w"> </span>use<span class="w"> </span>at<span class="w"> </span>least<span class="w"> </span>three<span class="w"> </span>reports.
+<a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a>Typical<span class="w"> </span>triggers<span class="w"> </span>are<span class="w"> </span>at<span class="w"> </span>least<span class="w"> </span><span class="m">1</span>%<span class="w"> </span>Internet<span class="w"> </span>loss<span class="w"> </span>with<span class="w"> </span><span class="nb">local</span><span class="w"> </span>loss
+<a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a>or<span class="w"> </span>radio<span class="w"> </span>errors,<span class="w"> </span>or<span class="w"> </span>a<span class="w"> </span>median<span class="w"> </span>RTT<span class="w"> </span>of<span class="w"> </span>at<span class="w"> </span>least<span class="w"> </span><span class="m">80</span><span class="w"> </span>ms<span class="w"> </span>with<span class="w"> </span>frequent<span class="w"> </span>late
+<a id="__codelineno-9-22" name="__codelineno-9-22" href="#__codelineno-9-22"></a>gateway<span class="w"> </span>replies<span class="w"> </span>or<span class="w"> </span>radio<span class="w"> </span>errors.<span class="w"> </span>Filtered<span class="w"> </span>gateways<span class="w"> </span>provide<span class="w"> </span>no<span class="w"> </span>loss<span class="w"> </span>evidence.
+<a id="__codelineno-9-23" name="__codelineno-9-23" href="#__codelineno-9-23"></a>Before<span class="w"> </span>switching,<span class="w"> </span>the<span class="w"> </span>node<span class="w"> </span>verifies<span class="w"> </span>hub<span class="w"> </span>contact<span class="w"> </span>and<span class="w"> </span>a<span class="w"> </span>fresh<span class="w"> </span>candidate<span class="w"> </span>with
+<a id="__codelineno-9-24" name="__codelineno-9-24" href="#__codelineno-9-24"></a>at<span class="w"> </span>least<span class="w"> </span>−75<span class="w"> </span>dBm.<span class="w"> </span>It<span class="w"> </span>never<span class="w"> </span>saves<span class="w"> </span>credentials<span class="w"> </span>or<span class="w"> </span>disables<span class="w"> </span>the<span class="w"> </span>other<span class="w"> </span>profile.
+<a id="__codelineno-9-25" name="__codelineno-9-25" href="#__codelineno-9-25"></a>
+<a id="__codelineno-9-26" name="__codelineno-9-26" href="#__codelineno-9-26"></a>The<span class="w"> </span>worker<span class="w"> </span>allows<span class="w"> </span><span class="m">45</span><span class="w"> </span>seconds<span class="w"> </span><span class="k">for</span><span class="w"> </span>association<span class="w"> </span>and<span class="w"> </span>hub<span class="w"> </span>contact,<span class="w"> </span>excludes<span class="w"> </span>the
+<a id="__codelineno-9-27" name="__codelineno-9-27" href="#__codelineno-9-27"></a>changeover<span class="w"> </span>interval<span class="w"> </span>and<span class="w"> </span>compares<span class="w"> </span>at<span class="w"> </span>least<span class="w"> </span><span class="m">15</span><span class="w"> </span>minutes<span class="w"> </span>on<span class="w"> </span>the<span class="w"> </span>new<span class="w"> </span>band
+<a id="__codelineno-9-28" name="__codelineno-9-28" href="#__codelineno-9-28"></a><span class="o">(</span>at<span class="w"> </span>least<span class="w"> </span>three<span class="w"> </span>full<span class="w"> </span>reports<span class="o">)</span>.<span class="w"> </span>It<span class="w"> </span>keeps<span class="w"> </span>a<span class="w"> </span>meaningful
+<a id="__codelineno-9-29" name="__codelineno-9-29" href="#__codelineno-9-29"></a>improvement<span class="w"> </span><span class="k">in</span><span class="w"> </span>Internet<span class="w"> </span>loss,<span class="w"> </span>RTT<span class="w"> </span>or<span class="w"> </span>failures<span class="w"> </span>per<span class="w"> </span><span class="m">100</span><span class="w"> </span>TX<span class="w"> </span>packets<span class="w"> </span>only<span class="w"> </span><span class="k">if</span>
+<a id="__codelineno-9-30" name="__codelineno-9-30" href="#__codelineno-9-30"></a>the<span class="w"> </span>other<span class="w"> </span>measurements<span class="w"> </span>remain<span class="w"> </span>within<span class="w"> </span>tolerance.<span class="w"> </span>A<span class="w"> </span>failed<span class="w"> </span>trial<span class="w"> </span>restores<span class="w"> </span>the
+<a id="__codelineno-9-31" name="__codelineno-9-31" href="#__codelineno-9-31"></a>original<span class="w"> </span>priorities.<span class="w"> </span>Recovery<span class="w"> </span>also<span class="w"> </span>runs<span class="w"> </span>on<span class="w"> </span>service<span class="w"> </span><span class="nb">exit</span><span class="w"> </span>and<span class="w"> </span>before<span class="w"> </span>a<span class="w"> </span>new
+<a id="__codelineno-9-32" name="__codelineno-9-32" href="#__codelineno-9-32"></a>check<span class="w"> </span>using<span class="w"> </span>a<span class="w"> </span><span class="nb">local</span><span class="w"> </span>ticket<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="sb">`</span>/var/lib/smokemon-band/<span class="sb">`</span>.<span class="w"> </span>If<span class="w"> </span>still<span class="w"> </span>on<span class="w"> </span>fallback,
+<a id="__codelineno-9-33" name="__codelineno-9-33" href="#__codelineno-9-33"></a>the<span class="w"> </span>worker<span class="w"> </span>looks<span class="w"> </span><span class="k">for</span><span class="w"> </span>a<span class="w"> </span>fresh<span class="w"> </span>preferred<span class="w"> </span>candidate<span class="w"> </span>and<span class="w"> </span>asks<span class="w"> </span>the<span class="w"> </span>supplicant
+<a id="__codelineno-9-34" name="__codelineno-9-34" href="#__codelineno-9-34"></a>to<span class="w"> </span>reassociate<span class="w"> </span>once.<span class="w"> </span>Success<span class="w"> </span>requires<span class="w"> </span>the<span class="w"> </span>actual<span class="w"> </span>preferred<span class="w"> </span>profile<span class="w"> </span>and
+<a id="__codelineno-9-35" name="__codelineno-9-35" href="#__codelineno-9-35"></a>frequency,<span class="w"> </span>original<span class="w"> </span>priorities,<span class="w"> </span>route<span class="w"> </span>and<span class="w"> </span>hub<span class="w"> </span>contact.<span class="w"> </span>If<span class="w"> </span>a<span class="w"> </span><span class="k">return</span><span class="w"> </span>from
+<a id="__codelineno-9-36" name="__codelineno-9-36" href="#__codelineno-9-36"></a>working<span class="w"> </span>fallback<span class="w"> </span>connects<span class="w"> </span>to<span class="w"> </span>the<span class="w"> </span>preferred<span class="w"> </span>radio<span class="w"> </span>but<span class="w"> </span>loses<span class="w"> </span>the<span class="w"> </span>hub,<span class="w"> </span>the
+<a id="__codelineno-9-37" name="__codelineno-9-37" href="#__codelineno-9-37"></a>worker<span class="w"> </span>tries<span class="w"> </span>the<span class="w"> </span>previous<span class="w"> </span>link<span class="w"> </span>once.<span class="w"> </span>It<span class="w"> </span>temporarily<span class="w"> </span>swaps<span class="w"> </span>priorities<span class="w"> </span><span class="k">for</span>
+<a id="__codelineno-9-38" name="__codelineno-9-38" href="#__codelineno-9-38"></a>that<span class="w"> </span>rescue<span class="w"> </span>and<span class="w"> </span>restores<span class="w"> </span>them<span class="w"> </span>even<span class="w"> </span><span class="k">if</span><span class="w"> </span>the<span class="w"> </span>worker<span class="w"> </span>is<span class="w"> </span>interrupted.
+<a id="__codelineno-9-39" name="__codelineno-9-39" href="#__codelineno-9-39"></a>If<span class="w"> </span>the<span class="w"> </span>hub<span class="w"> </span>is<span class="w"> </span>reachable<span class="w"> </span>only<span class="w"> </span>on<span class="w"> </span>fallback,<span class="w"> </span>**On<span class="w"> </span>fallback**<span class="w"> </span>preserves<span class="w"> </span>the<span class="w"> </span>verdict<span class="w"> </span>and
+<a id="__codelineno-9-40" name="__codelineno-9-40" href="#__codelineno-9-40"></a>allows<span class="w"> </span>a<span class="w"> </span>retry<span class="w"> </span>on<span class="w"> </span>that<span class="w"> </span>pair<span class="w"> </span>after<span class="w"> </span>an<span class="w"> </span>hour,<span class="w"> </span>even<span class="w"> </span><span class="k">if</span><span class="w"> </span>the<span class="w"> </span>link<span class="w"> </span>has<span class="w"> </span>improved.
+<a id="__codelineno-9-41" name="__codelineno-9-41" href="#__codelineno-9-41"></a>A<span class="w"> </span>failed<span class="w"> </span>preflight<span class="w"> </span>waits<span class="w"> </span>one<span class="w"> </span>hour.<span class="w"> </span>A<span class="w"> </span>successful<span class="w"> </span><span class="k">return</span><span class="w"> </span>or<span class="w"> </span>completed<span class="w"> </span>trial
+<a id="__codelineno-9-42" name="__codelineno-9-42" href="#__codelineno-9-42"></a>waits<span class="w"> </span>six<span class="w"> </span>hours<span class="w"> </span>before<span class="w"> </span>another<span class="w"> </span>trial.
+<a id="__codelineno-9-43" name="__codelineno-9-43" href="#__codelineno-9-43"></a>
+<a id="__codelineno-9-44" name="__codelineno-9-44" href="#__codelineno-9-44"></a>The<span class="w"> </span>Wi-Fi<span class="w"> </span>detail<span class="w"> </span>view<span class="w"> </span>shows<span class="w"> </span>the<span class="w"> </span>latest<span class="w"> </span>decision<span class="w"> </span>and<span class="w"> </span>comparison<span class="w"> </span>during<span class="w"> </span>the
+<a id="__codelineno-9-45" name="__codelineno-9-45" href="#__codelineno-9-45"></a>cooldown.<span class="w"> </span>To<span class="w"> </span>stop<span class="w"> </span>new<span class="w"> </span>trials,<span class="w"> </span>run<span class="w"> </span><span class="sb">`</span>sudo<span class="w"> </span>systemctl<span class="w"> </span>disable<span class="w"> </span>--now<span class="w"> </span>smokemon-band.timer<span class="sb">`</span>.
+<a id="__codelineno-9-46" name="__codelineno-9-46" href="#__codelineno-9-46"></a>To<span class="w"> </span>interrupt<span class="w"> </span>an<span class="w"> </span>active<span class="w"> </span>trial<span class="w"> </span>and<span class="w"> </span>run<span class="w"> </span>its<span class="w"> </span>recovery,<span class="w"> </span>also<span class="w"> </span>stop
+<a id="__codelineno-9-47" name="__codelineno-9-47" href="#__codelineno-9-47"></a><span class="sb">`</span>smokemon-band.service<span class="sb">`</span>.<span class="w"> </span>A<span class="w"> </span>successful<span class="w"> </span>choice<span class="w"> </span>remains<span class="w"> </span><span class="k">in</span><span class="w"> </span>memory<span class="w"> </span><span class="k">until</span><span class="w"> </span>the
+<a id="__codelineno-9-48" name="__codelineno-9-48" href="#__codelineno-9-48"></a>supplicant<span class="w"> </span>reloads<span class="w"> </span>its<span class="w"> </span>saved<span class="w"> </span>configuration<span class="w"> </span>or<span class="w"> </span>the<span class="w"> </span>node<span class="w"> </span>reboots.
+<a id="__codelineno-9-49" name="__codelineno-9-49" href="#__codelineno-9-49"></a>
+<a id="__codelineno-9-50" name="__codelineno-9-50" href="#__codelineno-9-50"></a><span class="c1">## Fan-out to several hubs</span>
+<a id="__codelineno-9-51" name="__codelineno-9-51" href="#__codelineno-9-51"></a>
+<a id="__codelineno-9-52" name="__codelineno-9-52" href="#__codelineno-9-52"></a>Set<span class="w"> </span><span class="sb">`</span>SMOKEMON_HUB_URLS<span class="sb">`</span><span class="w"> </span>to<span class="w"> </span>a<span class="w"> </span>semicolon-separated<span class="w"> </span>list<span class="w"> </span>of<span class="w"> </span><span class="sb">`</span>/ingest<span class="sb">`</span><span class="w"> </span>URLs.<span class="w"> </span>For
+<a id="__codelineno-9-53" name="__codelineno-9-53" href="#__codelineno-9-53"></a>different<span class="w"> </span>credentials,<span class="w"> </span>align<span class="w"> </span><span class="sb">`</span>SMOKEMON_HUB_SECRETS<span class="sb">`</span><span class="w"> </span>with<span class="w"> </span>that<span class="w"> </span>list.<span class="w"> </span>An<span class="w"> </span>empty
+<a id="__codelineno-9-54" name="__codelineno-9-54" href="#__codelineno-9-54"></a>slot<span class="w"> </span>uses<span class="w"> </span>the<span class="w"> </span>shared<span class="w"> </span><span class="sb">`</span>SMOKEMON_HUB_SECRET<span class="sb">`</span>.<span class="w"> </span>After<span class="w"> </span>editing<span class="w"> </span>the<span class="w"> </span>environment,
+<a id="__codelineno-9-55" name="__codelineno-9-55" href="#__codelineno-9-55"></a>reload<span class="w"> </span>the<span class="w"> </span>node<span class="w"> </span>service.<span class="w"> </span>Delivery<span class="w"> </span>to<span class="w"> </span>each<span class="w"> </span>hub<span class="w"> </span>has<span class="w"> </span>an<span class="w"> </span>independent<span class="w"> </span>cursor.
+<a id="__codelineno-9-56" name="__codelineno-9-56" href="#__codelineno-9-56"></a>An<span class="w"> </span>old<span class="w"> </span><span class="nb">local</span><span class="w"> </span>row<span class="w"> </span>can<span class="w"> </span>expire<span class="w"> </span>once<span class="w"> </span>**at<span class="w"> </span>least<span class="w"> </span>one**<span class="w"> </span>hub<span class="w"> </span>acknowledges<span class="w"> </span>it.<span class="w"> </span>A<span class="w"> </span>hub
+<a id="__codelineno-9-57" name="__codelineno-9-57" href="#__codelineno-9-57"></a>offline<span class="w"> </span>longer<span class="w"> </span>than<span class="w"> </span>the<span class="w"> </span>retention<span class="w"> </span>window<span class="w"> </span>can<span class="w"> </span>therefore<span class="w"> </span>miss<span class="w"> </span>history.
+<a id="__codelineno-9-58" name="__codelineno-9-58" href="#__codelineno-9-58"></a>
+<a id="__codelineno-9-59" name="__codelineno-9-59" href="#__codelineno-9-59"></a><span class="c1"># Configuration</span>
+<a id="__codelineno-9-60" name="__codelineno-9-60" href="#__codelineno-9-60"></a>
+<a id="__codelineno-9-61" name="__codelineno-9-61" href="#__codelineno-9-61"></a>Standard<span class="w"> </span>installations<span class="w"> </span><span class="nb">read</span><span class="w"> </span><span class="sb">`</span>/etc/smokemon.env<span class="sb">`</span>.<span class="w"> </span>Nodes<span class="w"> </span>enrolled<span class="w"> </span>with<span class="w"> </span>the<span class="w"> </span>web
+<a id="__codelineno-9-62" name="__codelineno-9-62" href="#__codelineno-9-62"></a>installer<span class="w"> </span><span class="nb">read</span><span class="w"> </span><span class="sb">`</span>/etc/smokemon-node.env<span class="sb">`</span><span class="w"> </span><span class="o">(</span>earlier<span class="w"> </span>installs<span class="w"> </span>use<span class="w"> </span><span class="sb">`</span>/etc/smokemon-desk.env<span class="sb">`</span><span class="o">)</span>.
+<a id="__codelineno-9-63" name="__codelineno-9-63" href="#__codelineno-9-63"></a>Restart<span class="w"> </span>the<span class="w"> </span>corresponding<span class="w"> </span>service<span class="w"> </span>after<span class="w"> </span>changes.
+<a id="__codelineno-9-64" name="__codelineno-9-64" href="#__codelineno-9-64"></a>A<span class="w"> </span>node<span class="w"> </span>reload<span class="w"> </span>also<span class="w"> </span>picks<span class="w"> </span>up<span class="w"> </span>changes<span class="w"> </span>to<span class="w"> </span>hub<span class="w"> </span>URLs<span class="w"> </span>and<span class="w"> </span>credentials.<span class="w"> </span>Where<span class="w"> </span>the
+<a id="__codelineno-9-65" name="__codelineno-9-65" href="#__codelineno-9-65"></a>installer<span class="w"> </span>uses<span class="w"> </span>different<span class="w"> </span>values,<span class="w"> </span>defaults<span class="w"> </span>below<span class="w"> </span>refer<span class="w"> </span>to<span class="w"> </span>running<span class="w"> </span>the<span class="w"> </span>modules
+<a id="__codelineno-9-66" name="__codelineno-9-66" href="#__codelineno-9-66"></a>directly<span class="w"> </span>from<span class="w"> </span>a<span class="w"> </span>checkout.
+<a id="__codelineno-9-67" name="__codelineno-9-67" href="#__codelineno-9-67"></a>
+<a id="__codelineno-9-68" name="__codelineno-9-68" href="#__codelineno-9-68"></a>From<span class="w"> </span><span class="m">0</span>.22,<span class="w"> </span>Linux<span class="w"> </span>nodes<span class="w"> </span>include<span class="w"> </span>extra<span class="w"> </span>sensor<span class="w"> </span>readings<span class="w"> </span><span class="k">in</span><span class="w"> </span>heartbeats<span class="w"> </span>and
+<a id="__codelineno-9-69" name="__codelineno-9-69" href="#__codelineno-9-69"></a>diagnostic<span class="w"> </span>snapshots<span class="w"> </span><span class="k">in</span><span class="w"> </span>relevant<span class="w"> </span>incidents.<span class="w"> </span>Process<span class="w"> </span>snapshots<span class="w"> </span>include<span class="w"> </span>names,
+<a id="__codelineno-9-70" name="__codelineno-9-70" href="#__codelineno-9-70"></a>PIDs,<span class="w"> </span>CPU<span class="w"> </span>use<span class="w"> </span>and<span class="w"> </span>resident<span class="w"> </span>memory.<span class="w"> </span>Command<span class="w"> </span>arguments<span class="w"> </span>and<span class="w"> </span>environment<span class="w"> </span>variables
+<a id="__codelineno-9-71" name="__codelineno-9-71" href="#__codelineno-9-71"></a>stay<span class="w"> </span>on<span class="w"> </span>the<span class="w"> </span>node.<span class="w"> </span>To<span class="w"> </span>disable<span class="w"> </span>any<span class="w"> </span>category,<span class="w"> </span><span class="nb">set</span><span class="w"> </span>its<span class="w"> </span>switch<span class="w"> </span>below<span class="w"> </span>to<span class="w"> </span><span class="sb">`</span><span class="m">0</span><span class="sb">`</span><span class="w"> </span><span class="k">in</span>
+<a id="__codelineno-9-72" name="__codelineno-9-72" href="#__codelineno-9-72"></a>the<span class="w"> </span>node<span class="s1">'s environment file and restart `smokemon-node.service` for enrolled</span>
+<a id="__codelineno-9-73" name="__codelineno-9-73" href="#__codelineno-9-73"></a><span class="s1">nodes (`smokemon-desk.service` on earlier installs) or `smokemon.service` for</span>
+<a id="__codelineno-9-74" name="__codelineno-9-74" href="#__codelineno-9-74"></a><span class="s1">standard installations. Existing records follow</span>
+<a id="__codelineno-9-75" name="__codelineno-9-75" href="#__codelineno-9-75"></a><span class="s1">the [retention policy](storage.md).</span>
+<a id="__codelineno-9-76" name="__codelineno-9-76" href="#__codelineno-9-76"></a>
+<a id="__codelineno-9-77" name="__codelineno-9-77" href="#__codelineno-9-77"></a><span class="s1">&lt;details markdown="1"&gt;</span>
+<a id="__codelineno-9-78" name="__codelineno-9-78" href="#__codelineno-9-78"></a><span class="s1">&lt;summary&gt;&lt;b&gt;All SMOKEMON_* environment variables&lt;/b&gt; (click to expand)&lt;/summary&gt;</span>
+<a id="__codelineno-9-79" name="__codelineno-9-79" href="#__codelineno-9-79"></a>
+<a id="__codelineno-9-80" name="__codelineno-9-80" href="#__codelineno-9-80"></a><span class="s1">```text</span>
+<a id="__codelineno-9-81" name="__codelineno-9-81" href="#__codelineno-9-81"></a><span class="s1">general</span>
+<a id="__codelineno-9-82" name="__codelineno-9-82" href="#__codelineno-9-82"></a><span class="s1">  SMOKEMON_DB              local SQLite DB        (default &lt;home&gt;/smokemon/data/smokemon.db)</span>
+<a id="__codelineno-9-83" name="__codelineno-9-83" href="#__codelineno-9-83"></a><span class="s1">  SMOKEMON_NODE            globally unique node name (default hostname)</span>
+<a id="__codelineno-9-84" name="__codelineno-9-84" href="#__codelineno-9-84"></a><span class="s1">  SMOKEMON_SITE            site label shared among related nodes (optional, 80 characters)</span>
+<a id="__codelineno-9-85" name="__codelineno-9-85" href="#__codelineno-9-85"></a><span class="s1">  SMOKEMON_APP_CHECKS_FILE optional path to the application checks JSON file</span>
+<a id="__codelineno-9-86" name="__codelineno-9-86" href="#__codelineno-9-86"></a><span class="s1">  SMOKEMON_APP_INTERVAL    seconds per application check (default 30, minimum 5)</span>
+<a id="__codelineno-9-87" name="__codelineno-9-87" href="#__codelineno-9-87"></a><span class="s1">  SMOKEMON_ENV_FILE        config file `smoke hub` reads/writes (default /etc/smokemon.env)</span>
+<a id="__codelineno-9-88" name="__codelineno-9-88" href="#__codelineno-9-88"></a>
+<a id="__codelineno-9-89" name="__codelineno-9-89" href="#__codelineno-9-89"></a><span class="s1">ping and network probes</span>
+<a id="__codelineno-9-90" name="__codelineno-9-90" href="#__codelineno-9-90"></a><span class="s1">  SMOKEMON_TARGETS         comma-sep ping targets (default 1.1.1.1,gw). the token gw</span>
+<a id="__codelineno-9-91" name="__codelineno-9-91" href="#__codelineno-9-91"></a><span class="s1">                           (or gateway/auto) follows the route on each probe cycle.</span>
+<a id="__codelineno-9-92" name="__codelineno-9-92" href="#__codelineno-9-92"></a><span class="s1">                           A missing requested gateway marks coverage incomplete.</span>
+<a id="__codelineno-9-93" name="__codelineno-9-93" href="#__codelineno-9-93"></a><span class="s1">                           the token hop (or isp) also measures the first router past</span>
+<a id="__codelineno-9-94" name="__codelineno-9-94" href="#__codelineno-9-94"></a><span class="s1">                           the gateway, usually the ISP'</span>s<span class="w"> </span>edge,<span class="w"> </span>found<span class="w"> </span>with<span class="w"> </span>one<span class="w"> </span>TTL-2
+<a id="__codelineno-9-95" name="__codelineno-9-95" href="#__codelineno-9-95"></a><span class="w">                           </span>ping<span class="w"> </span>every<span class="w"> </span><span class="m">30</span><span class="w"> </span>minutes<span class="w"> </span><span class="o">(</span>needs<span class="w"> </span>the<span class="w"> </span>system<span class="w"> </span>ping<span class="o">)</span>.<span class="w"> </span>It<span class="w"> </span>is
+<a id="__codelineno-9-96" name="__codelineno-9-96" href="#__codelineno-9-96"></a><span class="w">                           </span>context<span class="w"> </span>only:<span class="w"> </span>it<span class="w"> </span>never<span class="w"> </span>opens<span class="w"> </span>incidents,<span class="w"> </span>a<span class="w"> </span>silent<span class="w"> </span>router<span class="w"> </span>is
+<a id="__codelineno-9-97" name="__codelineno-9-97" href="#__codelineno-9-97"></a><span class="w">                           </span>not<span class="w"> </span>a<span class="w"> </span>coverage<span class="w"> </span>gap,<span class="w"> </span>and<span class="w"> </span>it<span class="w"> </span>lets<span class="w"> </span>the<span class="w"> </span>dashboard<span class="w"> </span>and<span class="w"> </span>diagnosis
+<a id="__codelineno-9-98" name="__codelineno-9-98" href="#__codelineno-9-98"></a><span class="w">                           </span>tell<span class="w"> </span><span class="s2">"past your ISP"</span><span class="w"> </span>from<span class="w"> </span><span class="s2">"at your ISP's edge"</span>.<span class="w"> </span>IPv4<span class="w"> </span>only.
+<a id="__codelineno-9-99" name="__codelineno-9-99" href="#__codelineno-9-99"></a><span class="w">  </span>SMOKEMON_GATEWAY<span class="w">         </span>explicit<span class="w"> </span>first<span class="w"> </span>hop<span class="w"> </span><span class="k">for</span><span class="w"> </span>gw<span class="w"> </span>and<span class="w"> </span>incident<span class="w"> </span>evidence<span class="w"> </span><span class="o">(</span>optional<span class="o">)</span>
+<a id="__codelineno-9-100" name="__codelineno-9-100" href="#__codelineno-9-100"></a><span class="w">  </span>SMOKEMON_INTERVAL<span class="w">        </span>seconds/cycle<span class="w">          </span><span class="o">(</span>default<span class="w"> </span><span class="m">10</span><span class="o">)</span>
+<a id="__codelineno-9-101" name="__codelineno-9-101" href="#__codelineno-9-101"></a><span class="w">  </span>SMOKEMON_COUNT<span class="w">           </span>pings/cycle/target<span class="w">     </span><span class="o">(</span>default<span class="w"> </span><span class="m">20</span><span class="o">)</span>
+<a id="__codelineno-9-102" name="__codelineno-9-102" href="#__codelineno-9-102"></a><span class="w">  </span>SMOKEMON_PERIOD<span class="w">          </span>ms<span class="w"> </span>between<span class="w"> </span>pings<span class="w">       </span><span class="o">(</span>default<span class="w"> </span><span class="m">50</span><span class="o">)</span>
+<a id="__codelineno-9-103" name="__codelineno-9-103" href="#__codelineno-9-103"></a><span class="w">  </span>SMOKEMON_PING_TIMEOUT_MS<span class="w"> </span>reply<span class="w"> </span>deadline<span class="w"> </span><span class="k">in</span><span class="w"> </span>ms<span class="w">   </span><span class="o">(</span>default<span class="w"> </span><span class="m">500</span><span class="o">)</span>
+<a id="__codelineno-9-104" name="__codelineno-9-104" href="#__codelineno-9-104"></a><span class="w">  </span>SMOKEMON_PING_LATE_MS<span class="w">    </span>late<span class="w"> </span>above<span class="w"> </span>this<span class="w"> </span>RTT<span class="w">    </span><span class="o">(</span>default<span class="w"> </span><span class="m">50</span>,<span class="w"> </span>below<span class="w"> </span>timeout<span class="o">)</span>
+<a id="__codelineno-9-105" name="__codelineno-9-105" href="#__codelineno-9-105"></a><span class="w">  </span>SMOKEMON_FPING<span class="w">           </span>fping<span class="w"> </span>path<span class="w">             </span><span class="o">(</span>fallback:<span class="w"> </span>PATH<span class="w"> </span>lookup<span class="o">)</span>
+<a id="__codelineno-9-106" name="__codelineno-9-106" href="#__codelineno-9-106"></a>
+<a id="__codelineno-9-107" name="__codelineno-9-107" href="#__codelineno-9-107"></a>Wi-Fi<span class="w"> </span>and<span class="w"> </span>host<span class="w"> </span>probes
+<a id="__codelineno-9-108" name="__codelineno-9-108" href="#__codelineno-9-108"></a><span class="w">  </span>SMOKEMON_PROBE_INTERVAL<span class="w">  </span>seconds/detector<span class="w"> </span>sweep<span class="w"> </span><span class="o">(</span>default<span class="w"> </span><span class="m">60</span><span class="o">)</span>
+<a id="__codelineno-9-109" name="__codelineno-9-109" href="#__codelineno-9-109"></a><span class="w">  </span>SMOKEMON_WIFI<span class="w">            </span><span class="m">1</span>/0<span class="w"> </span><span class="nb">enable</span><span class="w"> </span>WiFi<span class="w"> </span>probe<span class="w">  </span><span class="o">(</span>default<span class="w"> </span><span class="m">1</span><span class="o">)</span>
+<a id="__codelineno-9-110" name="__codelineno-9-110" href="#__codelineno-9-110"></a><span class="w">  </span>SMOKEMON_WIFI_INTERVAL<span class="w">   </span>seconds/radio<span class="w"> </span>sample<span class="w">   </span><span class="o">(</span>default<span class="w"> </span><span class="m">10</span>,<span class="w"> </span>minimum<span class="w"> </span><span class="m">1</span><span class="o">)</span>
+<a id="__codelineno-9-111" name="__codelineno-9-111" href="#__codelineno-9-111"></a><span class="w">  </span>SMOKEMON_HOST_INTERVAL<span class="w">   </span>seconds/sample<span class="w">         </span><span class="o">(</span>default<span class="w"> </span><span class="m">30</span><span class="o">)</span>
+<a id="__codelineno-9-112" name="__codelineno-9-112" href="#__codelineno-9-112"></a><span class="w">  </span>SMOKEMON_HARDWARE<span class="w">        </span>extra<span class="w"> </span>sensors<span class="w"> </span><span class="k">in</span><span class="w"> </span>heartbeats<span class="w"> </span>and<span class="w"> </span>host<span class="w"> </span>incidents<span class="w"> </span><span class="o">(</span>default<span class="w"> </span><span class="m">1</span><span class="o">)</span>
+<a id="__codelineno-9-113" name="__codelineno-9-113" href="#__codelineno-9-113"></a><span class="w">  </span>SMOKEMON_INCIDENT_PROCESSES<span class="w">  </span>top<span class="w"> </span>processes<span class="w"> </span>during<span class="w"> </span>resource<span class="w"> </span>incidents<span class="w">    </span><span class="o">(</span>default<span class="w"> </span><span class="m">1</span><span class="o">)</span>
+<a id="__codelineno-9-114" name="__codelineno-9-114" href="#__codelineno-9-114"></a><span class="w">  </span>SMOKEMON_INCIDENT_NETWORK<span class="w">    </span>network<span class="w"> </span>and<span class="w"> </span>radio<span class="w"> </span>incident<span class="w"> </span>snapshots<span class="w">       </span><span class="o">(</span>default<span class="w"> </span><span class="m">1</span><span class="o">)</span>
+<a id="__codelineno-9-115" name="__codelineno-9-115" href="#__codelineno-9-115"></a><span class="w">  </span>SMOKEMON_THROTTLE_TEMP<span class="w">   </span>degC<span class="w"> </span>throttle<span class="w"> </span>ceiling<span class="p">;</span><span class="w"> </span>detect.RULES<span class="w"> </span>derives<span class="w"> </span>host.temp<span class="s1">'s trip/clear</span>
+<a id="__codelineno-9-116" name="__codelineno-9-116" href="#__codelineno-9-116"></a><span class="s1">                           from it, so a different SoC moves both by moving this one number</span>
+<a id="__codelineno-9-117" name="__codelineno-9-117" href="#__codelineno-9-117"></a><span class="s1">                           (default 80)</span>
+<a id="__codelineno-9-118" name="__codelineno-9-118" href="#__codelineno-9-118"></a>
+<a id="__codelineno-9-119" name="__codelineno-9-119" href="#__codelineno-9-119"></a><span class="s1">detection — signal registry, baseline, rules and incidents</span>
+<a id="__codelineno-9-120" name="__codelineno-9-120" href="#__codelineno-9-120"></a><span class="s1">  ** every var below is specified in full in docs/detector-spec.md — defaults only here **</span>
+<a id="__codelineno-9-121" name="__codelineno-9-121" href="#__codelineno-9-121"></a><span class="s1">  SMOKEMON_SIGNAL_MAX      max distinct signals held in memory            (default 48)</span>
+<a id="__codelineno-9-122" name="__codelineno-9-122" href="#__codelineno-9-122"></a><span class="s1">  SMOKEMON_SIGNAL_RING     samples kept per signal                        (default 64)</span>
+<a id="__codelineno-9-123" name="__codelineno-9-123" href="#__codelineno-9-123"></a><span class="s1">  SMOKEMON_SIGNAL_STALE_S  silent-signal timeout -&gt; incident becomes unknown (default 600)</span>
+<a id="__codelineno-9-124" name="__codelineno-9-124" href="#__codelineno-9-124"></a><span class="s1">  SMOKEMON_BASELINE_TAU_S  EWMA decay, wall-clock seconds                 (default 86400)</span>
+<a id="__codelineno-9-125" name="__codelineno-9-125" href="#__codelineno-9-125"></a><span class="s1">  SMOKEMON_BASELINE_GATE_Z winsorising threshold                          (default 4.0)</span>
+<a id="__codelineno-9-126" name="__codelineno-9-126" href="#__codelineno-9-126"></a><span class="s1">  SMOKEMON_BASELINE_MAX_N  warmup counter saturation                      (default 100000)</span>
+<a id="__codelineno-9-127" name="__codelineno-9-127" href="#__codelineno-9-127"></a><span class="s1">  SMOKEMON_BASELINE_FLUSH_S  seconds between baseline flushes to disk     (default 900)</span>
+<a id="__codelineno-9-128" name="__codelineno-9-128" href="#__codelineno-9-128"></a><span class="s1">  SMOKEMON_RULES           sparse per-field rule overrides; example:</span>
+<a id="__codelineno-9-129" name="__codelineno-9-129" href="#__codelineno-9-129"></a><span class="s1">                             SMOKEMON_RULES='</span>ping.loss:trip<span class="o">=</span><span class="m">15</span>,for_s<span class="o">=</span><span class="m">30</span><span class="p">;</span>host.temp:trip<span class="o">=</span><span class="m">75</span><span class="s1">'</span>
+<a id="__codelineno-9-130" name="__codelineno-9-130" href="#__codelineno-9-130"></a><span class="s1">  SMOKEMON_INCIDENT_PRE    pre-incident evidence samples kept             (default 6)</span>
+<a id="__codelineno-9-131" name="__codelineno-9-131" href="#__codelineno-9-131"></a><span class="s1">  SMOKEMON_INCIDENT_POST   recovery-tail samples kept                     (default 3)</span>
+<a id="__codelineno-9-132" name="__codelineno-9-132" href="#__codelineno-9-132"></a><span class="s1">  SMOKEMON_INCIDENT_DURING_MAX       max mid-incident samples             (default 24)</span>
+<a id="__codelineno-9-133" name="__codelineno-9-133" href="#__codelineno-9-133"></a><span class="s1">  SMOKEMON_INCIDENT_DURING_HEAD      samples at native cadence first      (default 6)</span>
+<a id="__codelineno-9-134" name="__codelineno-9-134" href="#__codelineno-9-134"></a><span class="s1">  SMOKEMON_INCIDENT_DURING_STEP0     first back-off step, seconds         (default 60)</span>
+<a id="__codelineno-9-135" name="__codelineno-9-135" href="#__codelineno-9-135"></a><span class="s1">  SMOKEMON_INCIDENT_DURING_GROWTH    back-off growth factor               (default 2.0)</span>
+<a id="__codelineno-9-136" name="__codelineno-9-136" href="#__codelineno-9-136"></a><span class="s1">  SMOKEMON_INCIDENT_DURING_STEP_MAX  back-off ceiling, seconds            (default 3600)</span>
+<a id="__codelineno-9-137" name="__codelineno-9-137" href="#__codelineno-9-137"></a><span class="s1">  SMOKEMON_INCIDENT_MAX_OPEN         concurrent incidents kept in full    (default 16)</span>
+<a id="__codelineno-9-138" name="__codelineno-9-138" href="#__codelineno-9-138"></a><span class="s1">  SMOKEMON_INCIDENT_MAX_OPEN_S       persistent checkpoint or expiry     (default 86400)</span>
+<a id="__codelineno-9-139" name="__codelineno-9-139" href="#__codelineno-9-139"></a><span class="s1">  SMOKEMON_INCIDENT_REOPEN_WINDOW_S  re-trip continues the same uid       (default 900)</span>
+<a id="__codelineno-9-140" name="__codelineno-9-140" href="#__codelineno-9-140"></a><span class="s1">  SMOKEMON_DETECT_DRYRUN   1 = log proposed incidents without saving them (default 0).</span>
+<a id="__codelineno-9-141" name="__codelineno-9-141" href="#__codelineno-9-141"></a><span class="s1">                           Heartbeats and other working state still reach disk.</span>
+<a id="__codelineno-9-142" name="__codelineno-9-142" href="#__codelineno-9-142"></a><span class="s1">  SMOKEMON_HEARTBEAT_INTERVAL  seconds/row (default 300 -&gt; 288 rows/day)</span>
+<a id="__codelineno-9-143" name="__codelineno-9-143" href="#__codelineno-9-143"></a>
+<a id="__codelineno-9-144" name="__codelineno-9-144" href="#__codelineno-9-144"></a><span class="s1">alerting</span>
+<a id="__codelineno-9-145" name="__codelineno-9-145" href="#__codelineno-9-145"></a><span class="s1">  SMOKEMON_NOTIFY_URL      ntfy / slack / discord / webhook URL (independent of dashboard rules)</span>
+<a id="__codelineno-9-146" name="__codelineno-9-146" href="#__codelineno-9-146"></a><span class="s1">  SMOKEMON_NOTIFY_KIND     ntfy|slack|discord|generic ("" = auto-detect from host)</span>
+<a id="__codelineno-9-147" name="__codelineno-9-147" href="#__codelineno-9-147"></a><span class="s1">  SMOKEMON_NOTIFY_MIN_SEVERITY  1 info, 2 warn (default), 3 error, 4 crit</span>
+<a id="__codelineno-9-148" name="__codelineno-9-148" href="#__codelineno-9-148"></a>
+<a id="__codelineno-9-149" name="__codelineno-9-149" href="#__codelineno-9-149"></a><span class="s1">ship (push to one or more hubs)</span>
+<a id="__codelineno-9-150" name="__codelineno-9-150" href="#__codelineno-9-150"></a><span class="s1">  SMOKEMON_HUB_URL         hub /ingest URL        (unset -&gt; ship no-ops)</span>
+<a id="__codelineno-9-151" name="__codelineno-9-151" href="#__codelineno-9-151"></a><span class="s1">  SMOKEMON_HUB_URLS        ; separated list of /ingest URLs for fan-out (supersedes HUB_URL)</span>
+<a id="__codelineno-9-152" name="__codelineno-9-152" href="#__codelineno-9-152"></a><span class="s1">  SMOKEMON_HUB_SECRET      shared secret          (default changeme - CHANGE)</span>
+<a id="__codelineno-9-153" name="__codelineno-9-153" href="#__codelineno-9-153"></a><span class="s1">  SMOKEMON_HUB_SECRETS     ; separated per-hub secrets, positional; empty slot = HUB_SECRET</span>
+<a id="__codelineno-9-154" name="__codelineno-9-154" href="#__codelineno-9-154"></a><span class="s1">  SMOKEMON_HUB_INSECURE    1 = allow plaintext on a trusted network (default 0).</span>
+<a id="__codelineno-9-155" name="__codelineno-9-155" href="#__codelineno-9-155"></a><span class="s1">                           By default, use HTTPS, loopback or a literal Tailscale address.</span>
+<a id="__codelineno-9-156" name="__codelineno-9-156" href="#__codelineno-9-156"></a><span class="s1">  SMOKEMON_SHIP_BATCH      max rows/batch/table   (default 2000)</span>
+<a id="__codelineno-9-157" name="__codelineno-9-157" href="#__codelineno-9-157"></a><span class="s1">  SMOKEMON_SHIP_INTERVAL   normal shipping interval in seconds (default 60).</span>
+<a id="__codelineno-9-158" name="__codelineno-9-158" href="#__codelineno-9-158"></a><span class="s1">                           The agent checks for elevated events every 10 seconds.</span>
+<a id="__codelineno-9-159" name="__codelineno-9-159" href="#__codelineno-9-159"></a><span class="s1">                           In the standalone ship module, 0 means drain once.</span>
+<a id="__codelineno-9-160" name="__codelineno-9-160" href="#__codelineno-9-160"></a><span class="s1">  SMOKEMON_SHIP_EXCLUDE    comma-sep tables to NOT ship (still collected, kept node-local)</span>
+<a id="__codelineno-9-161" name="__codelineno-9-161" href="#__codelineno-9-161"></a><span class="s1">  SMOKEMON_SHIP_INCLUDE    comma-sep tables to force-ship even if excluded by default</span>
+<a id="__codelineno-9-162" name="__codelineno-9-162" href="#__codelineno-9-162"></a>
+<a id="__codelineno-9-163" name="__codelineno-9-163" href="#__codelineno-9-163"></a><span class="s1">retention</span>
+<a id="__codelineno-9-164" name="__codelineno-9-164" href="#__codelineno-9-164"></a><span class="s1">  SMOKEMON_RETENTION_DAYS      local node retention (default 14 days, 0 disables pruning)</span>
+<a id="__codelineno-9-165" name="__codelineno-9-165" href="#__codelineno-9-165"></a><span class="s1">  SMOKEMON_PRUNE_INTERVAL      node sweep interval (default 86400 seconds)</span>
+<a id="__codelineno-9-166" name="__codelineno-9-166" href="#__codelineno-9-166"></a><span class="s1">  SMOKEMON_PRUNE_VACUUM        standalone prune module only, 1 also runs VACUUM (default 0)</span>
+<a id="__codelineno-9-167" name="__codelineno-9-167" href="#__codelineno-9-167"></a><span class="s1">  SMOKEMON_HUB_RETENTION_DAYS  raw hub data (fresh install 90, unset or 0 disables raw pruning)</span>
+<a id="__codelineno-9-168" name="__codelineno-9-168" href="#__codelineno-9-168"></a><span class="s1">  SMOKEMON_HUB_PRUNE_BATCH     maximum rows inspected per table per pass (default 1000)</span>
+<a id="__codelineno-9-169" name="__codelineno-9-169" href="#__codelineno-9-169"></a><span class="s1">  SMOKEMON_HUB_PRUNE_INTERVAL  hub sweep interval in seconds (default 60, minimum 5)</span>
+<a id="__codelineno-9-170" name="__codelineno-9-170" href="#__codelineno-9-170"></a>
+<a id="__codelineno-9-171" name="__codelineno-9-171" href="#__codelineno-9-171"></a><span class="s1">footprint governor (node, opt-in)</span>
+<a id="__codelineno-9-172" name="__codelineno-9-172" href="#__codelineno-9-172"></a><span class="s1">  SMOKEMON_MAX_RSS_MB      this process'</span>s<span class="w"> </span>RSS<span class="w"> </span>ceiling<span class="w"> </span><span class="k">in</span><span class="w"> </span>MB<span class="w"> </span><span class="o">(</span><span class="nv">0</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>disabled,<span class="w"> </span>the<span class="w"> </span>default<span class="o">)</span>
+<a id="__codelineno-9-173" name="__codelineno-9-173" href="#__codelineno-9-173"></a><span class="w">  </span>SMOKEMON_MAX_DB_MB<span class="w">       </span>node<span class="w"> </span>DB<span class="w"> </span><span class="o">(</span>+WAL<span class="o">)</span><span class="w"> </span>size<span class="w"> </span>ceiling<span class="w"> </span><span class="k">in</span><span class="w"> </span>MB<span class="w"> </span><span class="o">(</span><span class="nv">0</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>disabled<span class="o">)</span>
+<a id="__codelineno-9-174" name="__codelineno-9-174" href="#__codelineno-9-174"></a><span class="w">                           </span>over<span class="w"> </span>budget<span class="w"> </span>-&gt;<span class="w"> </span>sheds<span class="w"> </span>logexcerpt,<span class="w"> </span><span class="k">then</span><span class="w"> </span>inventory,<span class="w"> </span><span class="k">for</span><span class="w"> </span>that<span class="w"> </span>cycle<span class="w"> </span>and
+<a id="__codelineno-9-175" name="__codelineno-9-175" href="#__codelineno-9-175"></a><span class="w">                           </span>logs<span class="w"> </span>a<span class="w"> </span>throttled<span class="w"> </span>event.<span class="w"> </span>ping/net/host/heartbeat<span class="w"> </span>and<span class="w"> </span>the<span class="w"> </span>detector
+<a id="__codelineno-9-176" name="__codelineno-9-176" href="#__codelineno-9-176"></a><span class="w">                           </span>sweep<span class="w"> </span>are<span class="w"> </span>never<span class="w"> </span>shed:<span class="w"> </span>a<span class="w"> </span>node<span class="w"> </span>under<span class="w"> </span>pressure<span class="w"> </span>is<span class="w"> </span>exactly<span class="w"> </span>when<span class="w"> </span>you
+<a id="__codelineno-9-177" name="__codelineno-9-177" href="#__codelineno-9-177"></a><span class="w">                           </span>need<span class="w"> </span>it<span class="w"> </span>to<span class="w"> </span>still<span class="w"> </span>be<span class="w"> </span>watching.
+<a id="__codelineno-9-178" name="__codelineno-9-178" href="#__codelineno-9-178"></a>
+<a id="__codelineno-9-179" name="__codelineno-9-179" href="#__codelineno-9-179"></a>inventory<span class="w"> </span><span class="o">(</span>device<span class="w"> </span>facts,<span class="w"> </span>auto,<span class="w"> </span>delta-coded<span class="p">;</span><span class="w"> </span>near-zero<span class="w"> </span>steady-state<span class="w"> </span>cost<span class="o">)</span>
+<a id="__codelineno-9-180" name="__codelineno-9-180" href="#__codelineno-9-180"></a><span class="w">  </span>SMOKEMON_INVENTORY<span class="w">       </span><span class="nv">0</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>disable<span class="w"> </span><span class="o">(</span>default<span class="w"> </span>on<span class="o">)</span><span class="p">;</span><span class="w"> </span>emits<span class="w"> </span>a<span class="w"> </span>device_facts<span class="w"> </span>row<span class="w"> </span>only<span class="w"> </span>on<span class="w"> </span>change
+<a id="__codelineno-9-181" name="__codelineno-9-181" href="#__codelineno-9-181"></a><span class="w">  </span>SMOKEMON_INVENTORY_INTERVAL<span class="w">  </span>scan<span class="w"> </span>seconds<span class="w"> </span><span class="o">(</span>default<span class="w"> </span><span class="m">3600</span><span class="o">)</span>
+<a id="__codelineno-9-182" name="__codelineno-9-182" href="#__codelineno-9-182"></a>
+<a id="__codelineno-9-183" name="__codelineno-9-183" href="#__codelineno-9-183"></a>log<span class="w"> </span>excerpts<span class="w"> </span><span class="o">(</span>opt-in,<span class="w"> </span>OFF<span class="w"> </span>by<span class="w"> </span>default<span class="p">;</span><span class="w"> </span>capped+redacted<span class="w"> </span>tail,<span class="w"> </span>never<span class="w"> </span>a<span class="w"> </span>stream<span class="o">)</span>
+<a id="__codelineno-9-184" name="__codelineno-9-184" href="#__codelineno-9-184"></a><span class="w">  </span>SMOKEMON_LOGEXCERPT<span class="w">      </span><span class="nv">1</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">enable</span><span class="w"> </span>shipping<span class="w"> </span>a<span class="w"> </span>tail<span class="w"> </span>of<span class="w"> </span>LOGEXCERPT_PATHS<span class="w"> </span>on<span class="w"> </span>warn/error<span class="w"> </span>events
+<a id="__codelineno-9-185" name="__codelineno-9-185" href="#__codelineno-9-185"></a><span class="w">  </span>SMOKEMON_LOGEXCERPT_PATHS<span class="w">  </span>comma-sep<span class="w"> </span>files<span class="w"> </span>to<span class="w"> </span>tail
+<a id="__codelineno-9-186" name="__codelineno-9-186" href="#__codelineno-9-186"></a><span class="w">  </span>SMOKEMON_LOGEXCERPT_INTERVAL<span class="w">  </span>seconds/cycle<span class="w">     </span><span class="o">(</span>default<span class="w"> </span><span class="m">60</span><span class="o">)</span>
+<a id="__codelineno-9-187" name="__codelineno-9-187" href="#__codelineno-9-187"></a><span class="w">  </span>SMOKEMON_LOGEXCERPT_MAX_BYTES<span class="w">  </span>per-excerpt<span class="w"> </span>hard<span class="w"> </span>cap<span class="w"> </span><span class="o">(</span>default<span class="w"> </span><span class="m">16</span><span class="w"> </span>KiB<span class="o">)</span>
+<a id="__codelineno-9-188" name="__codelineno-9-188" href="#__codelineno-9-188"></a><span class="w">  </span>SMOKEMON_LOGEXCERPT_ALWAYS<span class="w">  </span><span class="nv">1</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>capture<span class="w"> </span>every<span class="w"> </span>cycle<span class="w"> </span>regardless<span class="w"> </span>of<span class="w"> </span>events<span class="w"> </span><span class="o">(</span>testing<span class="o">)</span>
+<a id="__codelineno-9-189" name="__codelineno-9-189" href="#__codelineno-9-189"></a>
+<a id="__codelineno-9-190" name="__codelineno-9-190" href="#__codelineno-9-190"></a>hub<span class="w"> </span><span class="o">(</span>smokemon.hub<span class="o">)</span>
+<a id="__codelineno-9-191" name="__codelineno-9-191" href="#__codelineno-9-191"></a><span class="w">  </span>SMOKEMON_HUB_DB<span class="w">          </span>hub<span class="w"> </span>DB<span class="w"> </span>path<span class="w">            </span><span class="o">(</span>default<span class="w"> </span>&lt;home&gt;/smokemon/data/smokemon-hub.db<span class="o">)</span>
+<a id="__codelineno-9-192" name="__codelineno-9-192" href="#__codelineno-9-192"></a><span class="w">  </span>SMOKEMON_HUB_BIND<span class="w">        </span>listen<span class="w"> </span>address<span class="w"> </span><span class="o">(</span>module<span class="w"> </span>default<span class="w"> </span><span class="m">0</span>.0.0.0,<span class="w"> </span><span class="nb">set</span><span class="w"> </span>a<span class="w"> </span>private<span class="w"> </span>interface<span class="o">)</span>
+<a id="__codelineno-9-193" name="__codelineno-9-193" href="#__codelineno-9-193"></a><span class="w">  </span>SMOKEMON_PUBLIC_URL<span class="w">      </span>base<span class="w"> </span>URL<span class="w"> </span><span class="k">for</span><span class="w"> </span>incident<span class="w"> </span>links<span class="w"> </span><span class="k">in</span><span class="w"> </span>alerts<span class="w"> </span><span class="o">(</span>optional<span class="o">)</span>
+<a id="__codelineno-9-194" name="__codelineno-9-194" href="#__codelineno-9-194"></a><span class="w">  </span>SMOKEMON_ENROLL_ARCHIVE<span class="w">  </span>absolute<span class="w"> </span>.pyz<span class="w"> </span>path<span class="w"> </span>to<span class="w"> </span><span class="nb">enable</span><span class="w"> </span>group<span class="w"> </span>enrollment<span class="w"> </span><span class="o">(</span>off<span class="w"> </span>by<span class="w"> </span>default<span class="o">)</span>
+<a id="__codelineno-9-195" name="__codelineno-9-195" href="#__codelineno-9-195"></a><span class="w">  </span>SMOKEMON_WEB_INVITE_ORIGINS<span class="w">  </span>exact<span class="w"> </span>HTTP<span class="w"> </span>origins<span class="w"> </span><span class="k">for</span><span class="w"> </span>enrollment<span class="w"> </span>and<span class="w"> </span>device<span class="w"> </span>access,<span class="w"> </span>comma<span class="w"> </span>separated<span class="w"> </span><span class="o">(</span>default<span class="w"> </span>empty<span class="o">)</span>
+<a id="__codelineno-9-196" name="__codelineno-9-196" href="#__codelineno-9-196"></a><span class="w">  </span>SMOKEMON_INVITE_ADMINS<span class="w">   </span>direct<span class="w"> </span>Tailscale<span class="w"> </span>IPv4<span class="w"> </span>addresses<span class="w"> </span><span class="k">for</span><span class="w"> </span>issuing<span class="w"> </span>codes,<span class="w"> </span>comma<span class="w"> </span>separated<span class="w"> </span><span class="o">(</span><span class="nb">unset</span><span class="w"> </span>allows<span class="w"> </span>all<span class="w"> </span>dashboard<span class="w"> </span>peers,<span class="w"> </span>empty<span class="w"> </span>means<span class="w"> </span>CLI<span class="w"> </span>only<span class="o">)</span>
+<a id="__codelineno-9-197" name="__codelineno-9-197" href="#__codelineno-9-197"></a><span class="w">  </span>SMOKEMON_UPDATE_ADMINS<span class="w">   </span>direct<span class="w"> </span>Tailscale<span class="w"> </span>IPv4<span class="w"> </span>addresses<span class="w"> </span><span class="k">for</span><span class="w"> </span>fleet<span class="w"> </span>updates<span class="w"> </span>and<span class="w"> </span>site<span class="w"> </span>edits<span class="w"> </span><span class="o">(</span>default<span class="w"> </span>empty<span class="o">)</span>
+<a id="__codelineno-9-198" name="__codelineno-9-198" href="#__codelineno-9-198"></a><span class="w">  </span>SMOKEMON_UPDATE_LEGACY<span class="w">   </span>shared-key<span class="w"> </span><span class="nv">node</span><span class="o">=</span>source-ip<span class="w"> </span>pairs,<span class="w"> </span>comma<span class="w"> </span>separated<span class="w"> </span><span class="o">(</span>default<span class="w"> </span>empty<span class="o">)</span>
+<a id="__codelineno-9-199" name="__codelineno-9-199" href="#__codelineno-9-199"></a><span class="w">  </span>SMOKEMON_OPERATOR_TOKEN<span class="w">  </span>optional<span class="w"> </span>operator<span class="w"> </span>credential<span class="w"> </span>managed<span class="w"> </span>outside<span class="w"> </span>the<span class="w"> </span>dashboard
+<a id="__codelineno-9-200" name="__codelineno-9-200" href="#__codelineno-9-200"></a><span class="w">  </span>SMOKEMON_OPERATOR_ADMINS<span class="w"> </span>direct<span class="w"> </span>Tailscale<span class="w"> </span>IPv4<span class="w"> </span>devices<span class="w"> </span><span class="k">for</span><span class="w"> </span>dashboard<span class="w"> </span>token<span class="w"> </span>setup<span class="w"> </span><span class="o">(</span>default<span class="w"> </span>empty<span class="o">)</span>
+<a id="__codelineno-9-201" name="__codelineno-9-201" href="#__codelineno-9-201"></a><span class="w">  </span>SMOKEMON_OPERATOR_DIRECT<span class="w"> </span>admin<span class="w"> </span>device<span class="w"> </span>addresses<span class="w"> </span>allowed<span class="w"> </span>to<span class="w"> </span>operate<span class="w"> </span>without<span class="w"> </span>a<span class="w"> </span>token<span class="w"> </span><span class="o">(</span>default<span class="w"> </span>empty<span class="o">)</span>
+<a id="__codelineno-9-202" name="__codelineno-9-202" href="#__codelineno-9-202"></a><span class="w">  </span>SMOKEMON_HUB_PORT<span class="w">        </span>port<span class="w">                   </span><span class="o">(</span>default<span class="w"> </span><span class="m">8765</span><span class="o">)</span>
+<a id="__codelineno-9-203" name="__codelineno-9-203" href="#__codelineno-9-203"></a><span class="w">  </span>SMOKEMON_HUB_SECRET<span class="w">      </span>shared<span class="w"> </span>secret<span class="w">          </span><span class="o">(</span>must<span class="w"> </span>match<span class="w"> </span>the<span class="w"> </span>nodes<span class="o">)</span>
+<a id="__codelineno-9-204" name="__codelineno-9-204" href="#__codelineno-9-204"></a><span class="w">  </span>SMOKEMON_HUB_MAX_BODY<span class="w">    </span>max<span class="w"> </span>POST<span class="w"> </span>bytes<span class="w">         </span><span class="o">(</span>default<span class="w"> </span><span class="m">64</span><span class="w"> </span>MiB<span class="o">)</span>
+<a id="__codelineno-9-205" name="__codelineno-9-205" href="#__codelineno-9-205"></a><span class="w">  </span>SMOKEMON_HUB_CACHE_TTL_S<span class="w"> </span>default<span class="w"> </span>aggregate<span class="w"> </span>response<span class="w"> </span>lifetime<span class="w"> </span><span class="k">in</span><span class="w"> </span>seconds<span class="w"> </span><span class="o">(</span><span class="m">20</span>,<span class="w"> </span><span class="m">0</span><span class="w"> </span>disables<span class="w"> </span>response<span class="w"> </span>and<span class="w"> </span>Wi-Fi<span class="w"> </span>ranking<span class="w"> </span>caches<span class="o">)</span>
+<a id="__codelineno-9-206" name="__codelineno-9-206" href="#__codelineno-9-206"></a>
+<a id="__codelineno-9-207" name="__codelineno-9-207" href="#__codelineno-9-207"></a>hub<span class="w"> </span>notification<span class="w"> </span>settings
+<a id="__codelineno-9-208" name="__codelineno-9-208" href="#__codelineno-9-208"></a><span class="w">  </span>SMOKEMON_NOTIFY_PRIVATE_ORIGINS<span class="w">  </span>comma-separated<span class="w"> </span>exact<span class="w"> </span>origins<span class="w"> </span><span class="k">for</span><span class="w"> </span>private<span class="w"> </span>webhooks<span class="w"> </span><span class="o">(</span>default<span class="w"> </span>empty<span class="o">)</span>
+<a id="__codelineno-9-209" name="__codelineno-9-209" href="#__codelineno-9-209"></a><span class="w">  </span>SMOKEMON_SMTP_HOST<span class="w">       </span>SMTP<span class="w"> </span>relay<span class="w"> </span><span class="k">for</span><span class="w"> </span>email<span class="w"> </span>integrations
+<a id="__codelineno-9-210" name="__codelineno-9-210" href="#__codelineno-9-210"></a><span class="w">  </span>SMOKEMON_SMTP_PORT<span class="w">       </span><span class="m">587</span><span class="w"> </span>by<span class="w"> </span>default,<span class="w"> </span><span class="m">465</span><span class="w"> </span><span class="k">for</span><span class="w"> </span>implicit<span class="w"> </span>TLS
+<a id="__codelineno-9-211" name="__codelineno-9-211" href="#__codelineno-9-211"></a><span class="w">  </span>SMOKEMON_SMTP_FROM<span class="w">       </span>sender<span class="w"> </span>address
+<a id="__codelineno-9-212" name="__codelineno-9-212" href="#__codelineno-9-212"></a><span class="w">  </span>SMOKEMON_SMTP_USER<span class="w">       </span>optional<span class="w"> </span>SMTP<span class="w"> </span>login
+<a id="__codelineno-9-213" name="__codelineno-9-213" href="#__codelineno-9-213"></a><span class="w">  </span>SMOKEMON_SMTP_PASSWORD<span class="w">   </span>optional<span class="w"> </span>SMTP<span class="w"> </span>password
+<a id="__codelineno-9-214" name="__codelineno-9-214" href="#__codelineno-9-214"></a>
+<a id="__codelineno-9-215" name="__codelineno-9-215" href="#__codelineno-9-215"></a>hub<span class="w"> </span>alert<span class="w"> </span>delivery
+<a id="__codelineno-9-216" name="__codelineno-9-216" href="#__codelineno-9-216"></a><span class="w">  </span>SMOKEMON_ALERT_TRACK<span class="w">     </span><span class="nv">0</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>skip<span class="w"> </span>tracking<span class="w"> </span>when<span class="w"> </span>there<span class="w"> </span>are<span class="w"> </span>no<span class="w"> </span>active<span class="w"> </span>delivery<span class="w"> </span>routes
+<a id="__codelineno-9-217" name="__codelineno-9-217" href="#__codelineno-9-217"></a><span class="w">  </span>SMOKEMON_ALERT_EVAL_INTERVAL<span class="w">  </span>seconds<span class="w"> </span>between<span class="w"> </span>passes<span class="w"> </span><span class="o">(</span>default<span class="w"> </span><span class="m">60</span><span class="o">)</span>
+<a id="__codelineno-9-218" name="__codelineno-9-218" href="#__codelineno-9-218"></a><span class="w">  </span>SMOKEMON_ALERT_RENOTIFY_S<span class="w">  </span>re-page<span class="w"> </span>a<span class="w"> </span>still-firing<span class="w"> </span>alert<span class="w"> </span>after<span class="w"> </span>this<span class="w"> </span>many<span class="w"> </span>seconds<span class="w"> </span><span class="o">(</span>default<span class="w"> </span><span class="m">1800</span><span class="o">)</span>
+<a id="__codelineno-9-219" name="__codelineno-9-219" href="#__codelineno-9-219"></a><span class="w">  </span>SMOKEMON_ALERT_NOTIFY_RESOLVED<span class="w">  </span><span class="nv">1</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>also<span class="w"> </span>page<span class="w"> </span>when<span class="w"> </span>an<span class="w"> </span>alert<span class="w"> </span>clears<span class="w"> </span><span class="o">(</span>default<span class="w"> </span><span class="m">1</span><span class="o">)</span>
+<a id="__codelineno-9-220" name="__codelineno-9-220" href="#__codelineno-9-220"></a><span class="w">  </span>SMOKEMON_ALERT_MUTE<span class="w">      </span>semicolon-separated<span class="w"> </span>alert<span class="w"> </span>key<span class="w"> </span>globs<span class="w"> </span><span class="o">(</span>incident<span class="w"> </span>UID,<span class="w"> </span>silent:NODE,
+<a id="__codelineno-9-221" name="__codelineno-9-221" href="#__codelineno-9-221"></a><span class="w">                           </span>coverage:NODE<span class="o">)</span>.<span class="w"> </span>Muting<span class="w"> </span>suppresses<span class="w"> </span>notification<span class="w"> </span>delivery.
+</code></pre></div>
+</details>
+<hr />
+<h1 id="the-cli">The CLI<a class="headerlink" href="#the-cli" title="Permanent link">&para;</a></h1>
+<p>Run as <code>smoke &lt;sub&gt;</code> (installed by <code>install.sh</code>) or <code>python -m smokemon.cli &lt;sub&gt;</code> with <code>PYTHONPATH</code> set to the repo. The default sub is <code>status</code>, so bare <code>smoke</code> works.</p>
+<p>Incident views prefer a local hub database if one exists. Select a different
+database with <code>--db</code> or read a running hub with <code>--hub-url</code>. The incident list
+includes open and unknown incidents even if they started before the selected
+history window.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>smoke doctor                check heartbeat, probe coverage and delivery
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>smoke storage               inspect database size, reusable pages and retention
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>smoke storage --tables      attribute disk use to local tables and indexes
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>smoke storage --check       run a local read-only SQLite quick check
+</code></pre></div>
+<p>See <a href="../storage/">Storage, upgrades and recovery</a> before running offline
+compaction. It requires an explicit database path.</p>
+<p><strong>Incidents — the primary surface</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>smoke incidents      what broke, where, when, and whether it is still broken
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>  --db PATH          default: the hub DB if present, else the node DB
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>  --hub-url URL      read /api over HTTP instead (e.g. http://HUB:8765)
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>  --hours N (24) · --node NAME · --no-color
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>  --scope active|history|all · --offset N (pages of 200)
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>smoke incident UID   one incident in full: its transitions, the pre/during/post
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>                     evidence samples, and any log excerpt linked to it
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>  --db PATH · --hub-url URL · --no-color
+</code></pre></div>
+<p><strong>Fleet views — every node at once (the terminal twin of <code>GET /</code>)</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>smoke fleet             worst-first, one line/node: state · liveness · open incidents
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>smoke fleet live        same, repainting in place;  --refresh N (5) · --bell
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>smoke fleet --heatmap   node × hour incident-density grid over --hours (default 168)
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>  --db PATH             hub DB (default SMOKEMON_HUB_DB) — no --node needed
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>  --hub-url URL         read the hub's /api over HTTP; no DB file access required
+</code></pre></div>
+<p><strong>Text summaries</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>smoke status      one-line health summary: what is open now + heartbeat age
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>smoke digest      window summary: counts by severity, longest incidents, slow trends
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>                  --notify -&gt; push qualifying incidents to SMOKEMON_NOTIFY_URL
+</code></pre></div>
+<p><strong>Collector footprint</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>smoke footprint   rows produced, estimated rows/day, SQLite bytes/day, and the
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>                  current shipper JSON+gzip bytes/day estimate
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>  --db PATH · --hours N (24) · --limit N (8)
+</code></pre></div>
+<p><strong>Node config</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>smoke hub           show where this node ships + hub reachability
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>sudo smoke hub URL  write a destination to /etc/smokemon.env
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>sudo smoke hub A B  configure multiple destinations
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>sudo systemctl reload smokemon    apply the new destinations
+</code></pre></div>
+<p>Shared time/scope flags on <code>status</code> / <code>digest</code> / <code>footprint</code>: <code>--db PATH</code>, <code>--hours N</code> | <code>--minutes N</code> | <code>--since ISO --until ISO</code> (default last 6h), and <code>--node NAME</code> — <strong>required</strong> on a hub DB, where every node's rows are mixed.</p>
+<p><strong>Daemons</strong> (systemd, or by hand with <code>PYTHONPATH=repo</code>):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>python -m smokemon.collect   run the complete node agent
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>python -m smokemon.ship      ship deltas (set SMOKEMON_SHIP_INTERVAL=0 for one pass)
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>python -m smokemon.prune     delete shipped+expired rows, shrink the WAL
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>python -m smokemon.hub       ingest + read API + dashboard
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>python -m smokemon.notify    alert on the last hour's incidents (for a timer)
+</code></pre></div>
+<hr />
+<h1 id="alert-rules-and-integrations">Alert rules and integrations<a class="headerlink" href="#alert-rules-and-integrations" title="Permanent link">&para;</a></h1>
+<p>Configure notifications on the hub. Nodes need no credentials or software changes.
+Set <code>SMOKEMON_PUBLIC_URL</code> to the base address operators use for incident and node links.</p>
+<h2 id="direct-operator-access">Direct operator access<a class="headerlink" href="#direct-operator-access" title="Permanent link">&para;</a></h2>
+<p>To operate the dashboard without a token from a trusted Mac, put its
+Tailscale IPv4 address in both <code>SMOKEMON_OPERATOR_ADMINS</code> and
+<code>SMOKEMON_OPERATOR_DIRECT</code>. Add the exact HTTP origin
+you open in the browser, including the port. This example uses a hub at
+<code>100.80.90.10</code> and a Mac at <code>100.80.90.11</code>. Substitute your own addresses
+in the hub service environment and restart <code>smokemon-hub.service</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>SMOKEMON_WEB_INVITE_ORIGINS=http://monitor:8765,http://100.80.90.10:8765
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>SMOKEMON_INVITE_ADMINS=100.80.90.11
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>SMOKEMON_OPERATOR_ADMINS=100.80.90.11
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>SMOKEMON_OPERATOR_DIRECT=100.80.90.11
+</code></pre></div>
+<p>Connect directly over Tailscale using one of the listed origins. You can
+manage integrations and rules, acknowledge incidents and schedule maintenance
+even with the operator token disabled. To keep token management but require
+a token for those actions, omit <code>SMOKEMON_OPERATOR_DIRECT</code>.</p>
+<p>Only list dedicated single-user devices. Anyone using one inherits its
+permissions. Never list a proxy. The example also limits <a href="#add-linux-nodes-using-a-group-code">installation codes</a>
+to this Mac. Set <code>SMOKEMON_INVITE_ADMINS=</code> to keep that action on the hub CLI.</p>
+<h2 id="optional-operator-token">Optional operator token<a class="headerlink" href="#optional-operator-token" title="Permanent link">&para;</a></h2>
+<p>For other devices or API clients, open <strong>Integrations</strong> or <strong>Alerts</strong> on
+an administrator device. Select <strong>API token → Create token</strong>. Devices listed
+only in <code>SMOKEMON_OPERATOR_ADMINS</code> show <strong>Create operator token</strong> or
+<strong>Manage token</strong> instead. Choose <strong>Copy token</strong>, save it in a password
+manager and select <strong>Done</strong>. The hub shows it once for up to one minute.</p>
+<p>Replacing or disabling a token revokes it immediately. Direct device access
+and existing notification delivery continue. To revoke a device's permissions,
+remove its address from both lists and restart the hub.</p>
+<p>Alternatively, set <code>SMOKEMON_OPERATOR_TOKEN</code> in the service environment and
+restart the hub. This takes precedence over a dashboard token and locks
+token management in the dashboard. Other devices need HTTPS or loopback
+for token entry.</p>
+<h2 id="create-an-alert-rule">Create an alert rule<a class="headerlink" href="#create-an-alert-rule" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Choose <strong>Integrations → Add integration</strong>. For Slack, create an
+   <a href="https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/">incoming webhook</a>
+   for the channel, give the destination a recognisable name and paste its URL.
+   Use one integration per channel. The hub sends Slack Block Kit messages.</li>
+<li>Select <strong>Send test</strong> and confirm. This sends a real
+   test to the saved destination, even when disabled. It creates no Smokemon
+   incident. Check <strong>Delivery history</strong> for acceptance or failure. Slack
+   tests use a fictional store and node to demonstrate the alert layout.</li>
+<li>Open <strong>Alerts → Add rule</strong>. Choose <strong>Node offline</strong> for missing heartbeats
+   (<code>contact</code>) or <strong>Site outage</strong> for two or more nodes offline at the same
+   site. Other presets include <strong>Weak Wi-Fi</strong>, <strong>Unstable Wi-Fi</strong>,
+   <strong>High packet loss</strong> and <strong>High latency</strong>.</li>
+<li>Choose the signal, site, node and minimum duration from the dropdowns.
+   Selecting a site narrows the node list. Open <strong>Advanced filters</strong> to set
+   severity, minimum nodes per site, target and recorded peak. Choose a
+   target from recent incidents or use a custom pattern such as <code>store-*</code>.</li>
+<li>In <strong>Delivery hours</strong>, choose all day, weekday office hours, daily store
+   hours, nights or <strong>Custom hours</strong>. Check the time zone. If exactly
+   one dashboard integration is enabled, new rules preselect it in <strong>Send to</strong>.</li>
+<li>Choose <strong>Preview 7 days</strong> to check matches without saving or sending.
+   Select <strong>Create rule</strong> to save. Leave <strong>Rule enabled</strong> unchecked for a draft.
+   On devices that prompt for a token, enter it again after previewing.</li>
+</ol>
+<p>Slack alerts from the hub use Swedish labels. The headline identifies the
+problem and the first row shows the store (<strong>Butik</strong>) and node (<strong>Nod</strong>).
+<strong>Pågått i</strong> shows the duration at delivery. <strong>Varade i</strong> shows how long
+the problem lasted when recovery was confirmed. Measurements include the
+recorded worst value and the detector threshold when available. Set
+<code>SMOKEMON_PUBLIC_URL</code> to link directly to the incident or node. During a
+shared outage, each affected node has its own duration and link.</p>
+<table>
+<thead>
+<tr>
+<th>Service</th>
+<th>Destination</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Slack, Discord</td>
+<td>Incoming webhook URL</td>
+</tr>
+<tr>
+<td>Microsoft Teams</td>
+<td><a href="https://learn.microsoft.com/en-us/connectors/teams#when-a-teams-webhook-request-is-received">Workflow webhook</a> accepting Adaptive Cards and URL-based access</td>
+</tr>
+<tr>
+<td>ntfy</td>
+<td>Topic URL</td>
+</tr>
+<tr>
+<td>JSON webhook</td>
+<td>URL that accepts a JSON POST with <code>source</code>, <code>title</code> and <code>body</code></td>
+</tr>
+<tr>
+<td>Telegram</td>
+<td><a href="https://core.telegram.org/bots/api#sendmessage">Bot token and chat ID or @channel</a></td>
+</tr>
+<tr>
+<td>Email</td>
+<td>One recipient address. Configure the hub SMTP relay and sender above. Port 465 uses implicit TLS and other ports require STARTTLS.</td>
+</tr>
+<tr>
+<td>PagerDuty</td>
+<td><a href="https://docs.pagerduty.com/developer/send-alert-event">Events API v2 integration key</a>. Each alert has its own deduplication key. The test sends a resolve event with a separate test key.</td>
+</tr>
+</tbody>
+</table>
+<p>Dashboard webhooks use HTTPS and public addresses by default. For a private
+receiver, allow its exact origin, including any explicit port, in
+<code>SMOKEMON_NOTIFY_PRIVATE_ORIGINS</code>. For example, set it to
+<code>https://notify.internal:8443</code>. Only ntfy and generic webhooks accept explicitly
+allowed HTTP origins. Use HTTPS for secrets. Redirects are rejected.
+Back up the private <code>&lt;hub database&gt;.secrets/</code> directory along with the hub
+configuration. Never put secrets in names or rule fields, which are visible
+to readers. Leave credential fields blank when editing to keep the current
+destination. Replacing it resets delivery for that integration.</p>
+<h2 id="how-routing-works">How routing works<a class="headerlink" href="#how-routing-works" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Integrations created in the dashboard receive automatic notifications only
+  through enabled rules. An existing <code>SMOKEMON_NOTIFY_URL</code> continues to run
+  independently, with its own severity threshold. Avoid configuring the same
+  URL twice when moving to rules. CLI digests keep using the environment URL.</li>
+<li>Blank filters match all. Site, node, signal and target use case-sensitive
+  patterns such as <code>store-*</code> or <code>app.*</code>. The target is the measured entity,
+  for example <code>wan</code> or a mount point. Use <code>contact</code> for a missing heartbeat
+  and <code>coverage</code> for incomplete checks. Both use the site as their target.</li>
+<li>Rules filter existing incidents. A peak filter compares the worst recorded
+  value in the signal's units. Minimum age measures time since opening,
+  independent of how long the peak lasted. The node detector still determines
+  when a fault exists. The site minimum counts distinct matching nodes with
+  concurrent faults after muting, acknowledgement and maintenance. Nodes
+  without a site label are counted separately.</li>
+<li>Times use the rule's IANA time zone. The end is exclusive. Equal times span
+  24 hours. An overnight window starts on the selected weekday. An open fault
+  can first notify when a window starts. Confirmed recoveries go only to
+  destinations that accepted the opening and have an applicable enabled rule.
+  A recovery outside delivery hours waits for the next window. Silence or an
+  expired detector never confirms recovery.</li>
+<li>Matching rules share one delivery per alert and destination. The hub groups
+  related symptoms and tracks retries separately for each destination.
+  Failures back off from 30 seconds up to 30 minutes, checked on each alert
+  pass. The environment route retries on the next pass. After a restart, the
+  hub rechecks pending work against current conditions. A crash between remote
+  acceptance and the local receipt can cause a repeat.</li>
+<li>Preview estimates which occurrences met the filters, including overlapping
+  nodes, using retained incidents and heartbeat gaps, current site labels and
+  recorded peaks. It excludes operational suppression, polling cadence and
+  delivery attempts. The result shows the latest 50 matches, with a warning
+  if the scan reaches 5,000 incidents or 100,000 in-window heartbeats.</li>
+<li>The hub supports 64 dashboard destinations and 128 rules. It keeps the last
+  1,000 delivery attempts and displays the latest 100. Remove a destination
+  from its rules before deleting it.</li>
+</ul>
+<h1 id="the-hub-api">The hub API<a class="headerlink" href="#the-hub-api" title="Permanent link">&para;</a></h1>
+<p>The hub listens on 8765/tcp. Writes go to <code>POST /ingest</code> with the <code>X-Smokemon-Key</code> header. Restrict read access at the network or proxy layer.</p>
+<table>
+<thead>
+<tr>
+<th>Endpoint</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /</code></td>
+<td>fleet dashboard (a static HTML asset)</td>
+</tr>
+<tr>
+<td><code>GET /health</code></td>
+<td><code>{"ok": true, ...}</code></td>
+</tr>
+<tr>
+<td><code>GET /metrics</code></td>
+<td>prometheus / openmetrics</td>
+</tr>
+<tr>
+<td><code>GET /api/wifi</code></td>
+<td>Wi-Fi fleet and 24-hour site ranking. Add <code>?node=NAME&amp;hours=168</code> for one node's history (24, 168 or 720 hours).</td>
+</tr>
+<tr>
+<td><code>GET /api/hardware</code></td>
+<td>Latest sensor readings, report time and available inventory per node</td>
+</tr>
+<tr>
+<td><code>POST /api/sites</code></td>
+<td>Save site assignments from an authorized dashboard. Send <code>changes</code> with <code>node</code>, <code>site</code> and the last seen <code>site_revision</code> as <code>revision</code>. A stale revision rejects the whole batch with 409.</td>
+</tr>
+<tr>
+<td><code>GET /api/alerts</code></td>
+<td>Tracked alerts, delivery status and maintenance windows</td>
+</tr>
+<tr>
+<td><code>GET /api/integrations</code></td>
+<td>Public destination metadata, rules and delivery history</td>
+</tr>
+<tr>
+<td><code>POST /api/operator-token</code></td>
+<td>Devices in <code>SMOKEMON_OPERATOR_ADMINS</code> can create, replace or disable the dashboard credential.</td>
+</tr>
+<tr>
+<td><code>POST /api/actions</code></td>
+<td>Incident notes, acknowledgement and maintenance windows</td>
+</tr>
+<tr>
+<td><code>POST /api/integrations</code></td>
+<td>Operator actions <code>save</code>, <code>enabled</code>, <code>delete</code>, <code>test</code></td>
+</tr>
+<tr>
+<td><code>POST /api/alert-rules</code></td>
+<td>Operator actions <code>save</code>, <code>enabled</code>, <code>delete</code>, <code>preview</code></td>
+</tr>
+<tr>
+<td><code>GET /api/*</code></td>
+<td><code>overview</code> <code>storage</code> <code>trends</code> <code>nodes</code> <code>fleet</code> <code>incidents</code> <code>incident</code> <code>density</code> <code>logs</code> <code>inventory</code> <code>hub-health</code> <code>cost</code> <code>ingest-rate</code></td>
+</tr>
+</tbody>
+</table>
+<p>Use <code>/api/incident?uid=UID</code> for detail including diagnostic snapshots and
+<code>/api/trends?node=NAME&amp;hours=8760</code> for up to a year of heartbeat summaries.
+Both endpoints and <code>/api/hardware</code> accept <code>at=UNIX_SECONDS</code> for replay.
+The incident feed accepts <code>scope=active</code>, <code>scope=history</code>
+or <code>scope=all</code> and applies <code>limit</code> and <code>offset</code> within the chosen scope.</p>
+<p>Use the same severity threshold on the hub and in digest notifications.
+The digest formerly used 1 for warnings, 2 for errors and 3 for critical
+incidents. To preserve those digest filters, choose 2, 3 or 4 respectively.
+The hub's existing 1 to 4 scale is unchanged. Review this shared setting
+before enabling either delivery path.</p>
+<p>Operator actions are disabled by default. API clients use
+<code>Authorization: Bearer TOKEN</code> with an <a href="#optional-operator-token">operator token</a>
+over a trusted encrypted connection. <a href="#direct-operator-access">Direct dashboard access</a>
+applies only to JSON posts to the exact paths <code>/api/actions</code>, <code>/api/integrations</code>
+and <code>/api/alert-rules</code>. The hub checks the device, host and matching origin.
+The dashboard sends <code>X-Smokemon-Action: operator</code> and omits <code>Authorization</code>.
+The hub rejects requests that combine these methods.</p>
+<p>An incident UID supports <code>ack</code>, <code>unack</code>, <code>comment</code>
+and <code>cause</code> actions. A <code>maintenance</code> action takes a node name and up to 10,080
+minutes, and optionally <code>starts_at</code> (unix seconds, up to 30 days ahead) to schedule
+the window instead of starting it now. A window that starts now replaces the
+node's running window. Zero minutes ends it. <code>maintenance_cancel</code> with a <code>window</code>
+id removes a running or scheduled window. Running and scheduled windows are listed
+by <code>GET /api/alerts</code>. Operator notes are visible to dashboard readers.
+Acknowledgement and maintenance suppress paging while the original measurements
+and incident history remain available. Paging resumes if a fault is still open
+when the window ends.</p>
+<p><code>GET /api/overview?at=UNIX_SECONDS</code> returns the overview as the hub saw it at that
+moment, rebuilt from the transition log and heartbeats (up to the longest history
+window). The dashboard uses it for its replay strip.</p>
+<p><code>GET /api/replay-marks</code> returns the node, signal, opening time and severity
+rank for the first 200 incidents in the 24-hour feed. Open an incident to
+load its complete sequence of transitions and evidence.</p>
+<p>The hub uses separate read-only SQLite connections for the live overview,
+Wi-Fi ranking and other queries. It keeps live summaries for three seconds
+and Wi-Fi responses for 30 seconds. On startup it builds the last day of
+Wi-Fi totals in the background. Subsequent requests reuse complete half-hour
+totals and recalculate changed intervals and the two edges of the window.
+Set <code>SMOKEMON_HUB_CACHE_TTL_S=0</code> to disable those caches for troubleshooting.
+Dashboard scripts and styles use content-versioned URLs. Restart the hub
+after replacing them. Each request still checks operator permissions.</p>
+<p>If the secret is still the default <code>changeme</code>, the hub logs a warning at startup and refuses ingest.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p><code>/metrics</code> exports liveness, open-incident counts, heartbeat age and orphan-sample count — there are no per-signal gauges. The node no longer ships a time series, and synthesising one here from incident windows would export a chart made only of the bad moments.</p>
+</div>
+<hr />
+<h1 id="what-reaches-disk">What reaches disk<a class="headerlink" href="#what-reaches-disk" title="Permanent link">&para;</a></h1>
+<p>Six tables travel from node to hub. The hub deduplicates each row by node,
+database generation and source ID.</p>
+<table>
+<thead>
+<tr>
+<th>Table</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>incidents</code></td>
+<td>Append-only transitions, selected updates, thresholds, severity, baseline and optional diagnostic snapshots</td>
+</tr>
+<tr>
+<td><code>incident_samples</code></td>
+<td>Bounded before, during, recovery and same-cycle context samples</td>
+</tr>
+<tr>
+<td><code>heartbeats</code></td>
+<td>Agent liveness, site, coverage, slow trends and optional sensor readings</td>
+</tr>
+<tr>
+<td><code>ext_events</code></td>
+<td>Probe failures, recoveries and other changes</td>
+</tr>
+<tr>
+<td><code>device_facts</code></td>
+<td>Inventory changes</td>
+</tr>
+<tr>
+<td><code>log_excerpts</code></td>
+<td>Optional capped, redacted log tails</td>
+</tr>
+</tbody>
+</table>
+<p>The node also stores local detector state and delivery cursors. The hub maintains
+a current-state index, KPI summaries, delivery receipts, ingest accounting and operator records.
+SQLite reuses freed pages inside the file. The file can stay large after a sweep.
+See <a href="../storage/">Storage, upgrades and recovery</a> for measurements and cleanup.</p>
+<h1 id="operating-it">Operating it<a class="headerlink" href="#operating-it" title="Permanent link">&para;</a></h1>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>systemctl status smokemon               node service
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>systemctl status smokemon-hub           hub service
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>journalctl -u smokemon -f               node logs
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>sudo systemctl reload smokemon          reread hub destinations and credentials
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>sudo systemctl restart smokemon         apply other node settings
+<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>sudo systemctl restart smokemon-hub     apply hub settings
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>First check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No ping observations</td>
+<td>Check <code>fping</code> and the agent journal. The node service requests <code>CAP_NET_RAW</code>.</td>
+</tr>
+<tr>
+<td>No Wi-Fi readings</td>
+<td>Check that <code>iw dev</code> lists the interface and the service account can run <code>iw dev IFACE link</code>. Some drivers omit packet counters. Verify that <code>SMOKEMON_WIFI</code> is enabled.</td>
+</tr>
+<tr>
+<td>No heartbeat</td>
+<td>Run <code>sudo -u smokemon smoke doctor</code> on the node, then check its journal.</td>
+</tr>
+<tr>
+<td>Unknown incident</td>
+<td>Inspect the last heartbeat and probe faults. Recovery is unconfirmed.</td>
+</tr>
+<tr>
+<td>No hub acknowledgement</td>
+<td>Check the transport, destination, credentials and hub journal.</td>
+</tr>
+<tr>
+<td>Database growth</td>
+<td>Inspect <code>smoke storage</code>, delivery backlog, free space and the retention policy.</td>
+</tr>
+</tbody>
+</table>
+<h1 id="uninstall">Uninstall<a class="headerlink" href="#uninstall" title="Permanent link">&para;</a></h1>
+<p>Disable the installed role and remove its generated files. Keep the database,
+credentials and application configuration for recovery.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="c1"># Node</span>
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>disable<span class="w"> </span>--now<span class="w"> </span>smokemon.service
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>sudo<span class="w"> </span>unlink<span class="w"> </span>/etc/systemd/system/smokemon.service
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>
+<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="c1"># Hub</span>
+<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>disable<span class="w"> </span>--now<span class="w"> </span>smokemon-hub.service
+<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>sudo<span class="w"> </span>unlink<span class="w"> </span>/etc/systemd/system/smokemon-hub.service
+<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a>sudo<span class="w"> </span>unlink<span class="w"> </span>/usr/local/bin/smokemon-fleet
+<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a>sudo<span class="w"> </span>unlink<span class="w"> </span>/usr/local/lib/smokemon-install.sh
+<a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a>
+<a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="c1"># After the last role on this machine has been removed</span>
+<a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a>sudo<span class="w"> </span>unlink<span class="w"> </span>/usr/local/bin/smoke
+<a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a>sudo<span class="w"> </span>unlink<span class="w"> </span>/usr/local/lib/smokemon.pyz
+<a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>daemon-reload
+</code></pre></div>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.sections", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.js"></script>
+      
+        <script src="https://stevoo.net/map.js"></script>
+      
+    
+  </body>
+</html>

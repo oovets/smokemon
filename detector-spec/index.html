@@ -1,0 +1,2084 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="incident-centric network + host monitoring for the edge — anomalies detected on-node, only incidents and their evidence stored, in stdlib python and ~30 mb of ram. no cloud, no dependencies, nothing to install but python.">
+      
+      
+      
+        <link rel="canonical" href="https://oovets.github.io/smokemon/detector-spec/">
+      
+      
+        <link rel="prev" href="../probes/">
+      
+      
+        <link rel="next" href="../adr/0001-incident-pivot/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>detector - smokemon</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../extra.css">
+    
+      <link rel="stylesheet" href="https://stevoo.net/theme.css">
+    
+      <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#detector-specification" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="/" title="smokemon" class="md-header__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            smokemon
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              detector
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="/" title="smokemon" class="md-nav__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    smokemon
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    readme
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INSTALL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openwrt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenWrt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fleet-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fleet migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    probes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    detector
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    detector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-signal-registry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The signal registry
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The signal registry">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-memory-bound-with-the-arithmetic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The memory bound, with the arithmetic
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#signal-kinds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signal kinds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-state-machine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The state machine
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The state machine">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ping-deadlines-and-missing-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ping deadlines and missing results
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#trip-and-clear-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trip and clear tests
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-rule-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The rule table
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The rule table">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#gateway-echo-support" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gateway echo support
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#application-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Application checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#overrides" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overrides
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-baseline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The baseline
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The baseline">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dt-derived-alpha" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        dt-derived alpha
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-mad-floor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The MAD floor
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-three-poison-defences" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The three poison defences
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#flush-interval-and-the-restart-gap-trade-off" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Flush interval and the restart-gap trade-off
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reopen-policy-vs-cooldown" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reopen policy vs cooldown
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#age-limits-and-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Age limits and recovery
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-decimation-ladder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The decimation ladder
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The decimation ladder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#peak-updates-and-write-retries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Peak updates and write retries
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#restart-semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Restart semantics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#environment-variables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Environment variables
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Environment variables">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#signal-registry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signal registry
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#baseline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Baseline
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#incidents-and-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Incidents and evidence
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#operation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-budget" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write budget
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-incident-pivot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    incident pivot (adr)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="detector-specification">Detector specification<a class="headerlink" href="#detector-specification" title="Permanent link">&para;</a></h1>
+<p>The operational reference for the node-side detector: <code>signals.py</code>, <code>baseline.py</code>,
+<code>detect.py</code>, <code>incidents.py</code>.</p>
+<p>For <em>why</em> it works this way, see <a href="../adr/0001-incident-pivot/"><code>adr/0001-incident-pivot.md</code></a>.
+This document is the <em>what</em>: exact thresholds, exact transitions, exact defaults.</p>
+<hr />
+<h2 id="the-signal-registry">The signal registry<a class="headerlink" href="#the-signal-registry" title="Permanent link">&para;</a></h2>
+<p>A <strong>signal</strong> is a named scalar series a probe produces as a side effect of what it already
+computes: <code>(name, entity, value)</code>.</p>
+<ul>
+<li><code>name</code> is the rule namespace — <code>ping.loss</code>, <code>host.temp</code>, <code>disk.used_pct</code>.</li>
+<li><code>entity</code> is the per-instance discriminator — the ping target, the mount point, the interface.
+  The probe canonicalises it, so an interface alias or a mount-path variant does not silently
+  become a second signal with its own cold baseline.</li>
+</ul>
+<p>Each <code>(name, entity)</code> gets a fixed-capacity ring of <code>(wall, mono, value)</code> triples. This is the
+only place a sample lives while things are normal, and it is never written to disk.</p>
+<h3 id="the-memory-bound-with-the-arithmetic">The memory bound, with the arithmetic<a class="headerlink" href="#the-memory-bound-with-the-arithmetic" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>SIGNAL_MAX × SIGNAL_RING × 3 slots × 8 bytes
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>      48    ×      64    ×    3    ×    8     =  73 728 bytes  (72 KB)
+</code></pre></div>
+<p>Plus about 200 bytes per signal for the dict entry, the <code>Ring</code> object and three <code>array</code> headers:
+<code>48 × 200 = 9 600 bytes</code>. Steady-state ceiling ≈ <strong>83 KB</strong>.</p>
+<p>The three slots are three parallel <code>array('d')</code> — 8 bytes per element with no per-element Python
+object — rather than a deque of tuples, which would cost roughly 120 bytes per <code>(wall, value)</code>
+pair. That is the difference between ~83 KB and ~250 KB of RSS, and RSS is a number smokemon
+publishes about itself. The observer must not move the thing it measures.</p>
+<p>This bound covers the rings. Baselines, detector state, pending transitions and
+Python runtime memory are separate. Each target can consume up to four slots
+for loss, total loss, late replies and median RTT. The gateway is evaluated first. Ping, link,
+Wi-Fi and non-root disk signals together can consume at most
+<code>SIGNAL_MAX − min(7 + number_of_app_checks, SIGNAL_MAX // 2)</code> slots. This leaves
+room for five host readings, two root filesystem readings and configured checks
+at the default capacity. Raise <code>SMOKEMON_SIGNAL_MAX</code> when adding more targets.</p>
+<p>A rejected feed increments <code>signal_drops</code>. Heartbeats include that cumulative
+count, drops since the previous heartbeat and the names of unavailable probes.
+Run <code>smoke doctor</code> to check coverage. A successful heartbeat proves the agent
+reported. It cannot prove that every configured signal was measured.</p>
+<p><code>SIGNAL_RING</code> (64) is roughly 10× <code>INCIDENT_PRE_SAMPLES</code> (6), so the same ring serves both the
+pre-incident evidence window and debounce evaluation without a second buffer.</p>
+<hr />
+<h2 id="signal-kinds">Signal kinds<a class="headerlink" href="#signal-kinds" title="Permanent link">&para;</a></h2>
+<p>The kind decides whether a robust-z rule is meaningful at all.</p>
+<table>
+<thead>
+<tr>
+<th>kind</th>
+<th>z-eligible</th>
+<th>why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>gauge</code></td>
+<td>yes</td>
+<td>continuous, has meaningful spread</td>
+</tr>
+<tr>
+<td><code>latency</code></td>
+<td>yes</td>
+<td>continuous, has meaningful spread</td>
+</tr>
+<tr>
+<td><code>ratio</code></td>
+<td>yes</td>
+<td>continuous, has meaningful spread</td>
+</tr>
+<tr>
+<td><code>capacity</code></td>
+<td>no</td>
+<td>absolute thresholds are the meaningful ones; z adds nothing to "disk is 92% full"</td>
+</tr>
+<tr>
+<td><code>counter_rate</code></td>
+<td>no</td>
+<td>zero-inflated and bursty; z produces confident nonsense</td>
+</tr>
+<tr>
+<td><code>binary</code></td>
+<td>no</td>
+<td><code>{0,1}</code> has no useful spread</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td>no</td>
+<td>not ordered; a z-score over it is meaningless</td>
+</tr>
+</tbody>
+</table>
+<p><code>Z_ELIGIBLE = {gauge, latency, ratio}</code>. The restriction applies to the <strong>generic fallback
+rule</strong>, which is z-only. An explicit rule may still use absolute thresholds on any kind — that
+is how <code>disk.used_pct</code> (capacity) and <code>net.err_rate</code> (counter_rate) are monitored.</p>
+<p><strong>Consequence worth knowing:</strong> an unregistered signal whose kind is not z-eligible falls back
+to <code>FALLBACK._replace(trip_z=None, clear_z=None)</code> — which has no absolute threshold either, so
+it can never trip. A new counter/binary/state signal is effectively unmonitored until someone
+gives it an explicit rule. This is deliberate (better silent than confidently wrong) but it is
+not obvious from the outside.</p>
+<hr />
+<h2 id="the-state-machine">The state machine<a class="headerlink" href="#the-state-machine" title="Permanent link">&para;</a></h2>
+<p>The detector uses monotonic elapsed time for holds, cooldown, stale detection
+and incident age. It stores wall time for operator displays and restart recovery.
+A hold of zero seconds accepts the first qualifying sample.</p>
+<table>
+<thead>
+<tr>
+<th>From</th>
+<th>Observation</th>
+<th>Next state</th>
+<th>Stored transition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OK</code></td>
+<td>within limits</td>
+<td><code>OK</code></td>
+<td>none, update the baseline in memory</td>
+</tr>
+<tr>
+<td><code>OK</code></td>
+<td>breach</td>
+<td><code>ARMED</code></td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>ARMED</code></td>
+<td>breach held for <code>for_s</code></td>
+<td><code>OPEN</code></td>
+<td><code>open</code> or <code>reopen</code></td>
+</tr>
+<tr>
+<td><code>ARMED</code></td>
+<td>breach ends or measurement is missing</td>
+<td><code>OK</code></td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>OPEN</code></td>
+<td>still bad or inside hysteresis band</td>
+<td><code>OPEN</code></td>
+<td>optional peak <code>update</code></td>
+</tr>
+<tr>
+<td><code>OPEN</code></td>
+<td>clear on all axes</td>
+<td><code>CLOSING</code></td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>CLOSING</code></td>
+<td>clear for <code>clear_for_s</code></td>
+<td><code>COOLDOWN</code></td>
+<td><code>close</code></td>
+</tr>
+<tr>
+<td><code>CLOSING</code></td>
+<td>no longer clear or measurement is missing</td>
+<td><code>OPEN</code></td>
+<td>optional peak <code>update</code></td>
+</tr>
+<tr>
+<td><code>COOLDOWN</code></td>
+<td>breach before cooldown ends</td>
+<td><code>OPEN</code></td>
+<td><code>open</code> or <code>reopen</code></td>
+</tr>
+<tr>
+<td><code>COOLDOWN</code></td>
+<td>cooldown elapsed</td>
+<td><code>OK</code></td>
+<td>evaluate current observation normally</td>
+</tr>
+<tr>
+<td><code>OPEN</code> or <code>CLOSING</code></td>
+<td>silent for <code>SIGNAL_STALE_S</code></td>
+<td><code>STALE</code></td>
+<td><code>stale</code></td>
+</tr>
+<tr>
+<td><code>STALE</code></td>
+<td>breach confirmed by a fresh observation</td>
+<td><code>OPEN</code></td>
+<td><code>reopen</code> under the same uid</td>
+</tr>
+<tr>
+<td><code>STALE</code></td>
+<td>fresh, clear for <code>clear_for_s</code></td>
+<td><code>COOLDOWN</code></td>
+<td><code>close</code> under the same uid</td>
+</tr>
+<tr>
+<td><code>OPEN</code> or <code>CLOSING</code></td>
+<td>absolute rule at the age limit</td>
+<td>unchanged</td>
+<td><code>persistent</code></td>
+</tr>
+<tr>
+<td><code>OPEN</code> or <code>CLOSING</code></td>
+<td>relative rule at the age limit</td>
+<td><code>OK</code></td>
+<td><code>expired</code>, forget baseline</td>
+</tr>
+</tbody>
+</table>
+<p>The periodic sweep checks silence first. A stale incident stays uncertain until
+fresh evidence arrives. An observation in the hysteresis band leaves it uncertain.
+Missing and non-finite samples break both confirmation and recovery holds.</p>
+<p><code>open</code>, <code>reopen</code>, <code>persistent</code> and <code>update</code> carry the rule severity.
+<code>close</code>, <code>stale</code> and <code>expired</code> carry <code>info</code> about the transition. Only
+<code>close</code> confirms recovery. The reader retains the opening severity and thresholds.</p>
+<h3 id="ping-deadlines-and-missing-results">Ping deadlines and missing results<a class="headerlink" href="#ping-deadlines-and-missing-results" title="Permanent link">&para;</a></h3>
+<p>The Linux agent sends 20 requests per target, spaced 50 ms apart. Each request
+gets 500 ms to receive a reply. The share of requests answered after 50 ms and
+within that deadline is <code>ping.late</code>. The share unanswered by that deadline is
+<code>ping.loss</code>. Both use sent packets as denominator, so a reply counts at most
+once. For example, 13 fast replies and 7 late replies out of 20 yield 35%
+late and 0% lost. The OpenWrt sender uses a 1 s deadline with BusyBox ping.</p>
+<p>An explicit line of dashes from <code>fping</code> means measured 100% loss. A missing
+result, failed executable or unreadable result is a gap. The agent records
+<code>ping-unmeasured</code> once and <code>ping-unmeasured-recovered</code> after every target
+has a valid result again. It continues evaluating any targets with usable
+results. DNS or permissions problems thus show up as incomplete coverage.</p>
+<h3 id="trip-and-clear-tests">Trip and clear tests<a class="headerlink" href="#trip-and-clear-tests" title="Permanent link">&para;</a></h3>
+<p><strong>Trip</strong> is absolute <strong>OR</strong> z, never AND (<code>detect._breach</code>). The z-score is the addition that
+gives per-node context, not a second hurdle. A rule with one side <code>None</code> degenerates cleanly to
+the other.</p>
+<p><strong>Clear</strong> must be clear on <strong>both</strong> axes (<code>detect._clearing</code>) — the negation of the OR. A signal
+back under its absolute threshold but still 4σ from this node's normal is not yet recovered.</p>
+<p>Direction is per rule: <code>+</code> means high is bad, <code>-</code> means low is bad. <code>wifi.rssi</code> is the case that
+proves the flag is needed — RSSI is dBm, so −50 is good and −90 is bad, and without an explicit
+<code>direction="-"</code> it would inherit the fallback's <code>+</code> and open an incident every time reception
+<em>improved</em>.</p>
+<p>The detector tracks the worst observed value from the first breach, including
+samples discarded by the evidence ladder. A rule chooses <code>max</code>, <code>min</code> or
+<code>max_abs_z</code>. The peak and its mode travel with the incident. See the write
+budget below for when new peaks reach disk and the hub.</p>
+<hr />
+<h2 id="the-rule-table">The rule table<a class="headerlink" href="#the-rule-table" title="Permanent link">&para;</a></h2>
+<p>Generated from <code>detect.RULES</code> so it cannot drift from the code:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'from smokemon import detect; [print(r) for r in detect.RULES.values()]'</span>
+</code></pre></div>
+<p><code>tests/test_docs_rules.py</code> asserts this table matches <code>detect.RULES</code>.</p>
+<table>
+<thead>
+<tr>
+<th>signal</th>
+<th>kind</th>
+<th>abs</th>
+<th>dir</th>
+<th>trip</th>
+<th>clear</th>
+<th>trip_z</th>
+<th>clear_z</th>
+<th>for_s</th>
+<th>clear_for_s</th>
+<th>cooldown_s</th>
+<th>sev</th>
+<th>peak</th>
+<th>abs_floor</th>
+<th>rel_floor</th>
+<th>min_n</th>
+<th>dyn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ping.loss</td>
+<td>ratio</td>
+<td>yes</td>
+<td>+</td>
+<td>10</td>
+<td>1</td>
+<td>-</td>
+<td>-</td>
+<td>20</td>
+<td>60</td>
+<td>300</td>
+<td>error</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>ping.late</td>
+<td>ratio</td>
+<td>yes</td>
+<td>+</td>
+<td>10</td>
+<td>1</td>
+<td>-</td>
+<td>-</td>
+<td>20</td>
+<td>60</td>
+<td>300</td>
+<td>warn</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>ping.loss_run</td>
+<td>ratio</td>
+<td>yes</td>
+<td>+</td>
+<td>99.5</td>
+<td>50</td>
+<td>-</td>
+<td>-</td>
+<td>20</td>
+<td>60</td>
+<td>300</td>
+<td>crit</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>ping.rtt_med</td>
+<td>latency</td>
+<td>no</td>
+<td>+</td>
+<td>-</td>
+<td>-</td>
+<td>4</td>
+<td>2</td>
+<td>20</td>
+<td>90</td>
+<td>300</td>
+<td>warn</td>
+<td>max</td>
+<td>2</td>
+<td>0.05</td>
+<td>30</td>
+<td>rtt</td>
+</tr>
+<tr>
+<td>host.temp</td>
+<td>gauge</td>
+<td>yes</td>
+<td>+</td>
+<td>75</td>
+<td>70</td>
+<td>-</td>
+<td>-</td>
+<td>60</td>
+<td>180</td>
+<td>600</td>
+<td>warn</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>host.mem</td>
+<td>gauge</td>
+<td>yes</td>
+<td>+</td>
+<td>92</td>
+<td>80</td>
+<td>-</td>
+<td>-</td>
+<td>120</td>
+<td>300</td>
+<td>900</td>
+<td>warn</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>host.swap</td>
+<td>gauge</td>
+<td>yes</td>
+<td>+</td>
+<td>25</td>
+<td>10</td>
+<td>-</td>
+<td>-</td>
+<td>300</td>
+<td>600</td>
+<td>1800</td>
+<td>warn</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>disk.used_pct</td>
+<td>capacity</td>
+<td>yes</td>
+<td>+</td>
+<td>92</td>
+<td>85</td>
+<td>-</td>
+<td>-</td>
+<td>300</td>
+<td>900</td>
+<td>3600</td>
+<td>error</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>disk.inode_used_pct</td>
+<td>capacity</td>
+<td>yes</td>
+<td>+</td>
+<td>90</td>
+<td>80</td>
+<td>-</td>
+<td>-</td>
+<td>300</td>
+<td>900</td>
+<td>3600</td>
+<td>error</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>host.psi_cpu</td>
+<td>gauge</td>
+<td>yes</td>
+<td>+</td>
+<td>50</td>
+<td>20</td>
+<td>-</td>
+<td>-</td>
+<td>120</td>
+<td>300</td>
+<td>900</td>
+<td>warn</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>host.psi_io</td>
+<td>gauge</td>
+<td>yes</td>
+<td>+</td>
+<td>40</td>
+<td>15</td>
+<td>-</td>
+<td>-</td>
+<td>120</td>
+<td>300</td>
+<td>900</td>
+<td>warn</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>net.err_rate</td>
+<td>counter_rate</td>
+<td>yes</td>
+<td>+</td>
+<td>1</td>
+<td>0.1</td>
+<td>-</td>
+<td>-</td>
+<td>60</td>
+<td>180</td>
+<td>600</td>
+<td>warn</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>wifi.rssi</td>
+<td>gauge</td>
+<td>no</td>
+<td>-</td>
+<td>-80</td>
+<td>-75</td>
+<td>-</td>
+<td>-</td>
+<td>120</td>
+<td>300</td>
+<td>900</td>
+<td>warn</td>
+<td>min</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td>wifi.unstable</td>
+<td>binary</td>
+<td>yes</td>
+<td>+</td>
+<td>0.5</td>
+<td>0</td>
+<td>-</td>
+<td>-</td>
+<td>0</td>
+<td>60</td>
+<td>300</td>
+<td>warn</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+<tr>
+<td><code>*</code> (fallback)</td>
+<td>gauge</td>
+<td>no</td>
+<td>+</td>
+<td>-</td>
+<td>-</td>
+<td>4</td>
+<td>3</td>
+<td>60</td>
+<td>180</td>
+<td>600</td>
+<td>warn</td>
+<td>max</td>
+<td>0</td>
+<td>0</td>
+<td>30</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<p>Notes on specific rules:</p>
+<ul>
+<li><strong><code>host.temp</code></strong> derives its thresholds from <code>THROTTLE_TEMP_C</code> (default 80 °C):
+  <code>trip = THROTTLE_TEMP_C − 5</code>, <code>clear = THROTTLE_TEMP_C − 10</code>. Move <code>SMOKEMON_THROTTLE_TEMP</code>
+  for a different SoC and both move together.</li>
+<li><strong><code>ping.rtt_med</code></strong> is the only <code>dynamic="rtt"</code> rule. Its thresholds come from the persisted
+  per-node baseline rather than a fixed number: <code>trip = max(centre × 3, centre + 30)</code>,
+  <code>clear = centre × 1.5</code>. Until the baseline has <code>min_baseline_n</code> (30) samples,
+  <code>_thresholds()</code> returns <code>(None, None)</code> and only the z test can fire — and z is also gated on
+  the same readiness, so <strong>this rule cannot trip at all during warmup</strong>. That is intentional:
+  a latency rule with no idea what normal looks like has nothing to say.</li>
+<li><strong><code>wifi.rssi</code></strong> has fixed thresholds but is marked <code>absolute=False</code>, so it takes the <code>expire</code>
+  path (baseline thawed) rather than <code>persistent</code> if it outlives <code>INCIDENT_MAX_OPEN_S</code>.
+  Harmless in practice — thawing the baseline does not move a fixed <code>trip</code> — but it means a
+  24-hour-long weak-signal condition is reported as expired rather than persistent.</li>
+<li><strong><code>wifi.unstable</code></strong> evaluates the active Linux wireless link over a rolling five minutes.
+  It trips on three signal changes of at least 12 dB between adjacent readings on the
+  same AP, two observed disconnections, or at least 30 retries or five failed transmissions
+  per 100 TX packets. Counter checks require at least 100 packets. Multiple retries
+  can occur per packet. These counts describe the radio link and can increase even
+  when the signal is strong. The incident clears after 60 seconds of stable observations.</li>
+</ul>
+<h3 id="gateway-echo-support">Gateway echo support<a class="headerlink" href="#gateway-echo-support" title="Permanent link">&para;</a></h3>
+<p>Linux compares a complete gateway burst with a complete public IPv4 check
+in the same cycle. The route to that target must still use the same
+interface and gateway. A silent gateway with at most 10% external loss
+enters learning. Three consecutive qualifying bursts establish filtering.
+If the gateway previously replied, the change must also persist for 30
+minutes. A reply restores responsive status immediately. The node retains
+up to 16 profiles keyed by node, interface and gateway. Restarting or
+switching paths discards unfinished learning.</p>
+<p>Learning holds new gateway loss alarms. Confirmed filtering closes existing
+ones after the normal clear hold, with a reason and the original measured
+loss. A learned filter requires a current external reply to suppress gateway
+loss. Missing evidence or total external loss restores normal evaluation.
+External loss rules, raw measurements and latency checks remain active.</p>
+<h3 id="application-checks">Application checks<a class="headerlink" href="#application-checks" title="Permanent link">&para;</a></h3>
+<p>Set <code>SMOKEMON_APP_CHECKS_FILE</code> to a local JSON file containing 1–16 checks with
+distinct names. With no file configured the collector starts no check workers.
+Each check registers an absolute rule named <code>app.&lt;name&gt;</code> before open incidents
+are restored. The entity identifies the check type. The destination URL or file
+path stays on the node. Choose a new name when changing what a check means.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">[</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"service"</span><span class="p">,</span><span class="w"> </span><span class="nt">"unit"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker.service"</span><span class="p">},</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"export"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"age"</span><span class="p">,</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/var/lib/app/export.json"</span><span class="p">,</span><span class="w"> </span><span class="nt">"trip"</span><span class="p">:</span><span class="w"> </span><span class="mi">300</span><span class="p">,</span><span class="w"> </span><span class="nt">"clear"</span><span class="p">:</span><span class="w"> </span><span class="mi">120</span><span class="p">},</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"queue"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"value"</span><span class="p">,</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/run/app/depth"</span><span class="p">,</span><span class="w"> </span><span class="nt">"trip"</span><span class="p">:</span><span class="w"> </span><span class="mi">50</span><span class="p">,</span><span class="w"> </span><span class="nt">"clear"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="nt">"max_age_s"</span><span class="p">:</span><span class="w"> </span><span class="mi">90</span><span class="p">}</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">]</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Input</th>
+<th>Threshold</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>age</code></td>
+<td><code>path</code> to an existing regular file</td>
+<td>age in seconds above <code>trip</code></td>
+</tr>
+<tr>
+<td><code>value</code></td>
+<td><code>path</code> to a regular file containing one finite number</td>
+<td>above <code>trip</code> or below it with <code>direction</code> set to <code>-</code></td>
+</tr>
+<tr>
+<td><code>http</code></td>
+<td><code>url</code></td>
+<td>a response outside 2xx or a connection failure</td>
+</tr>
+<tr>
+<td><code>process</code></td>
+<td>Linux process name in <code>comm</code></td>
+<td>no matching process</td>
+</tr>
+<tr>
+<td><code>service</code></td>
+<td>single systemd service in <code>unit</code></td>
+<td>inactive</td>
+</tr>
+</tbody>
+</table>
+<p>For numeric checks <code>clear</code> defaults to <code>trip</code>. For binary checks a failure is
+1, healthy is 0 and the trip threshold is 0.5. Checks default to
+<code>for_s=30</code>, <code>clear_for_s=60</code>, severity <code>error</code> and cooldown 300 seconds.
+<code>SMOKEMON_APP_INTERVAL</code> defaults to 30 seconds with a minimum of 5 seconds.
+An unreadable input, stale numeric file or late result produces a coverage
+event and breaks any pending hold. Use <code>smoke doctor</code> to validate configuration.</p>
+<h3 id="overrides">Overrides<a class="headerlink" href="#overrides" title="Permanent link">&para;</a></h3>
+<p>Sparse, per-field, so an operator never restates a whole rule to move one number:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">SMOKEMON_RULES</span><span class="o">=</span><span class="s1">'ping.loss:trip=15,for_s=30;host.temp:trip=75'</span>
+</code></pre></div>
+<p>Overridable fields: <code>trip</code>, <code>clear</code>, <code>trip_z</code>, <code>clear_z</code>, <code>for_s</code>, <code>clear_for_s</code>, <code>cooldown_s</code>,
+<code>abs_floor</code>, <code>rel_floor</code>, <code>min_baseline_n</code> (numeric), and <code>severity</code>, <code>direction</code>, <code>peak_mode</code>
+(string). A clause naming a signal with no rule creates one from the defaults. A malformed
+clause is <strong>skipped, not raised</strong> — a typo in an env var must not stop a node monitoring.</p>
+<p>Every incident row stores a <code>rule_hash</code> (sha1 of the effective rule after overrides, 12 hex
+chars). An incident from last month is not interpretable after a threshold change unless the
+row says which thresholds it was evaluated under.</p>
+<hr />
+<h2 id="the-baseline">The baseline<a class="headerlink" href="#the-baseline" title="Permanent link">&para;</a></h2>
+<p>Per-node learned estimate of what normal looks like on <em>this</em> box. A fleet-wide threshold
+cannot know that one node sits behind a 4G modem where 90 ms is fine and another is on fibre
+where 90 ms is a fault.</p>
+<p><strong>Estimator:</strong> EWMA of the centre, plus an EWMA of the absolute deviation as an online MAD
+surrogate. Not a decaying-window median — that requires keeping the window, which is exactly
+the memory and disk cost this pivot exists to remove.</p>
+<h3 id="dt-derived-alpha">dt-derived alpha<a class="headerlink" href="#dt-derived-alpha" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>a = 1 − exp(−dt / tau)          tau = BASELINE_TAU_S (86400 s)
+</code></pre></div>
+<p><code>dt</code> is the actual wall-clock gap since the last update, so a signal fed every 10 s and one fed
+every 300 s decay at the same real-world rate. Deriving <code>a</code> from a sample <em>count</em> instead would
+make fast signals learn 30× faster than slow ones, and the central claim of the pivot — that
+sampling rate stops being the important thing — would quietly stop holding right here.</p>
+<h3 id="the-mad-floor">The MAD floor<a class="headerlink" href="#the-mad-floor" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>scale = max(dev × 0.7979 × 1.4826,  abs_floor,  rel_floor × |centre|)
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>z     = (value − centre) / scale
+</code></pre></div>
+<p><code>0.7979</code> converts <code>E|x−μ|</code> to MAD for a normal distribution; <code>1.4826</code> scales MAD to a
+standard-deviation equivalent.</p>
+<p>The floor exists because <code>dev</code> tends to 0 on a stable signal, and without it 0.1 ms of jitter
+reads as z = 200. <code>ping.rtt_med</code> sets <code>abs_floor=2.0</code> (ms) and <code>rel_floor=0.05</code> (5% of the
+centre), so both a fast fibre link and a slow modem get a sane denominator.</p>
+<p>If <code>scale</code> is still below 1e-9 — a constant signal with no configured floor, typically a ratio
+pinned at 0.0 — the spread is treated as unmeasurable rather than dividing by zero: identical to
+the centre reads as 0, anything else saturates at ±50. Saturating rather than returning <code>inf</code>
+keeps the value storable and comparable.</p>
+<h3 id="the-three-poison-defences">The three poison defences<a class="headerlink" href="#the-three-poison-defences" title="Permanent link">&para;</a></h3>
+<p>A baseline that learns during an incident teaches the node that the fault is normal. Three
+independent mechanisms prevent that:</p>
+<ol>
+<li><strong>Update only in <code>OK</code>.</strong> <code>detect.evaluate</code> calls <code>baseline.update()</code> in exactly one branch:
+   <code>OK</code> and not breaching. <code>ARMED</code>, <code>OPEN</code>, <code>CLOSING</code>, <code>STALE</code> and <code>COOLDOWN</code> all freeze it. <code>COOLDOWN</code>
+   freezing matters as much as <code>OPEN</code> — the recovery tail is not representative either.
+   (<code>baseline.py</code> itself refuses nothing; the freeze policy lives in one place, in <code>detect</code>.)</li>
+<li><strong>Outlier gating (winsorising).</strong> A sample beyond <code>BASELINE_GATE_Z</code> (4.0) still updates, but
+   with its weight divided by <code>|z|</code>. A single spike that never persists long enough to arm an
+   incident does not drag the centre; a genuine sustained shift still gets there, because each
+   of its samples is gated less as the centre moves toward it.</li>
+<li><strong>Alpha clamping.</strong> <code>_alpha</code> clamps to <code>min(1.0, …)</code> and returns 1.0 for a non-positive <code>dt</code>.
+   A <code>dt</code> of hours — node asleep, or a clock step — would otherwise give <code>a ≈ 1.0</code> and throw
+   away everything learned so far in a single sample.</li>
+</ol>
+<h3 id="flush-interval-and-the-restart-gap-trade-off">Flush interval and the restart-gap trade-off<a class="headerlink" href="#flush-interval-and-the-restart-gap-trade-off" title="Permanent link">&para;</a></h3>
+<p>The collector schedules dirty baselines for a flush to <code>signal_baseline</code> every
+<code>BASELINE_FLUSH_S</code> (900 s). Opening a dynamic or z-score incident also saves its
+baseline in the same transaction so a restart can apply the recovery threshold. Per-sample would be roughly 8 600 extra commits a day on a node whose entire purpose is
+to stop writing constantly, and would spend the whole SD-write budget on bookkeeping.</p>
+<p>The accepted cost: <strong>a crash loses up to one flush interval of learning.</strong> <code>n</code> can go backwards
+and warmup can lengthen after a restart. An EWMA with a one-day tau does not notice 15 minutes
+of missed samples; the warmup counter (<code>min_baseline_n</code>) is the part that actually regresses,
+and on a signal that was already warm it stays warm.</p>
+<p><code>baseline.thaw()</code> is the deliberate forget. It is called from exactly one place — <code>sweep()</code>, on
+an expired <strong>relative</strong> rule — so the signal relearns the current regime.</p>
+<hr />
+<h2 id="reopen-policy-vs-cooldown">Reopen policy vs cooldown<a class="headerlink" href="#reopen-policy-vs-cooldown" title="Permanent link">&para;</a></h2>
+<p>Two different knobs answering two different questions. Conflating them is the most likely
+future mistake here.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th><code>cooldown_s</code> (per rule)</th>
+<th><code>INCIDENT_REOPEN_WINDOW_S</code> (global, 900 s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>question</td>
+<td>when may the detector believe a re-trip without re-debouncing?</td>
+<td>does a re-trip count as the <em>same occurrence</em>?</td>
+</tr>
+<tr>
+<td>lives in</td>
+<td><code>detect.py</code>, the state machine</td>
+<td><code>incidents.py</code>, next to the persisted <code>closed_wall</code></td>
+</tr>
+<tr>
+<td>effect</td>
+<td>governs the <code>COOLDOWN → OK</code> timer</td>
+<td>governs <code>uid</code> reuse: same <code>uid</code> + <code>reopen</code> transition, or a new <code>uid</code> + <code>open</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>What <code>cooldown_s</code> actually does.</strong> Note carefully: it does <strong>not</strong> suppress a re-trip. A
+breach while in <code>COOLDOWN</code> opens immediately, with no <code>ARMED</code> phase — the condition already
+proved it persists, so it is believed at once and the onset is that very sample. What
+<code>cooldown_s</code> governs is how long the machine waits before returning to <code>OK</code>, and therefore
+(a) how long the baseline stays frozen through the recovery tail, and (b) how long a re-trip
+gets to skip the <code>for_s</code> debounce.</p>
+<p><strong>What the reopen window does.</strong> Reusing a <code>uid</code> forever would fold a morning outage and an
+evening outage into one semantically enormous incident. Minting a new <code>uid</code> on every re-trip
+would turn a flapping link into a dozen incidents. The window separates the two cases:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>same uid (reopen)   ⟺   same (node, signal, entity)  AND  0 ≤ (now − closed_wall) ≤ 900 s
+</code></pre></div>
+<p><code>uid</code> is also the alert key (<code>hubapi.open_incident_alerts</code>) — it is stable for the life of one
+occurrence and changes when a genuinely new occurrence begins, which is exactly what a
+re-notify cooldown needs.</p>
+<hr />
+<h2 id="age-limits-and-recovery">Age limits and recovery<a class="headerlink" href="#age-limits-and-recovery" title="Permanent link">&para;</a></h2>
+<p>Every <code>INCIDENT_MAX_OPEN_S</code> (86 400 s by default), an absolute rule records
+a <code>persistent</code> transition. Its uid, severity, frozen baseline and any recovery
+hold survive. A disk at 96% remains a fault after a day. If it clears on the
+next cycle the normal recovery hold still applies.</p>
+<p>A relative rule records <code>expired</code>, clears the baseline from memory and removes
+the previous estimate from disk in the same transaction. Learning resumes with
+the next eligible sample. Expiry gives no evidence that the old fault recovered.</p>
+<hr />
+<h2 id="the-decimation-ladder">The decimation ladder<a class="headerlink" href="#the-decimation-ladder" title="Permanent link">&para;</a></h2>
+<p>Evidence per incident, by phase:</p>
+<table>
+<thead>
+<tr>
+<th>phase</th>
+<th>source</th>
+<th>count</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pre</code></td>
+<td><code>ring.before(onset_mono, …)</code> — samples strictly older than the moment the breach <strong>started</strong></td>
+<td>≤ <code>INCIDENT_PRE_SAMPLES</code> = 6</td>
+</tr>
+<tr>
+<td><code>during</code></td>
+<td>the onset head at native cadence, then an exponential ladder</td>
+<td>≤ <code>INCIDENT_DURING_MAX</code> = 24</td>
+</tr>
+<tr>
+<td><code>post</code></td>
+<td><code>ring.tail(…)</code> at first close</td>
+<td>≤ <code>INCIDENT_POST_SAMPLES</code> = 3</td>
+</tr>
+<tr>
+<td><code>context</code></td>
+<td>same-cycle gateway, peer and late-reply comparisons plus an optional gateway flag at first ping opening</td>
+<td>≤ 5</td>
+</tr>
+</tbody>
+</table>
+<p>The <code>pre</code> cutoff is the moment the breach <em>started</em>, not the moment it was confirmed. The
+samples in between are already anomalous, and labelling them baseline would put the anomaly
+inside its own reference window — wrong to read and wrong to plot. Those go in as the <code>during</code>
+head instead.</p>
+<p><strong>The ladder.</strong> The first <code>INCIDENT_DURING_HEAD</code> (6) samples are kept at native cadence, so the
+shape immediately after the trigger is intact. After that, a sample is kept only once
+<code>next_step</code> seconds have passed since the last kept one, and <code>next_step</code> then grows by
+<code>INCIDENT_DURING_GROWTH</code> (2.0×) up to <code>INCIDENT_DURING_STEP_MAX</code> (3600 s):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>head:   6 samples at native cadence
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>then:  +60s  +120s  +240s  +480s  +960s  +1920s  +3600s  +3600s  …  (capped)
+</code></pre></div>
+<p>The default limit is <strong>6 + 24 + 3 = 33 samples of the affected signal</strong>.
+A ping incident can also hold up to four same-cycle comparisons and one
+gateway flag, for a total of 38 evidence rows. Gateway comparisons use
+<code>ping.gateway_loss</code> and <code>ping.gateway_late</code>. Other readings use <code>ping.loss</code>
+or <code>ping.late</code>. Measurements are percentages for the configured target.
+The optional <code>ping.gateway_filtered</code>, <code>ping.gateway_changed</code> or
+<code>ping.gateway_unverified</code> flag has value 1. No extra probes run to create
+these comparisons.</p>
+<p>Each uid has one shared evidence budget across reopens. The first opening
+captures prehistory and context. Each new onset consumes remaining <code>during</code>
+capacity. The first confirmed close captures the recovery tail. Later closes
+still carry the recovery value on their transition. At or above
+<code>INCIDENT_MAX_OPEN</code> simultaneous open incidents, new incidents record only
+transitions throughout the occurrence.</p>
+<h3 id="peak-updates-and-write-retries">Peak updates and write retries<a class="headerlink" href="#peak-updates-and-write-retries" title="Permanent link">&para;</a></h3>
+<p>A constant fault stops causing per-sample writes once the ladder is exhausted.
+The first new extreme after opening is published immediately as an <code>update</code>.
+Later changes travel with retained samples, or at most once per 900 seconds
+between ladder steps. A close, stale marker or persistent transition also
+carries the running peak. A crash can lose a peak that was still in memory.</p>
+<p>An incident transition, its evidence, local state and corresponding event
+commit together. If SQLite rejects the transaction, the detector defers one
+transition per affected signal with its original timestamp and evidence.
+The next evaluation or sweep retries it before another transition can pass.
+Ordinary samples may be lost during contention. A process restart also loses
+an uncommitted retry. The heartbeat reports an incident storage fault when able.</p>
+<hr />
+<h2 id="restart-semantics">Restart semantics<a class="headerlink" href="#restart-semantics" title="Permanent link">&para;</a></h2>
+<p>The agent restores the latest committed state from <code>incident_state</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Prior state</th>
+<th>Behavior after restart</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OK</code> or <code>ARMED</code></td>
+<td>start fresh, a candidate needs a new confirmation hold</td>
+</tr>
+<tr>
+<td><code>OPEN</code> or <code>CLOSING</code></td>
+<td>resume as open under the same uid and restart the recovery hold</td>
+</tr>
+<tr>
+<td><code>STALE</code></td>
+<td>remain uncertain until a new observation, with the original uid</td>
+</tr>
+<tr>
+<td><code>COOLDOWN</code></td>
+<td>restore remaining time, or return to <code>OK</code> if the deadline passed</td>
+</tr>
+</tbody>
+</table>
+<p>The detector seeds its monotonic timers with the nonnegative wall time elapsed
+since the last committed change. The cooldown deadline is checked before any
+new breach, including the first observation after a long shutdown.</p>
+<hr />
+<h2 id="environment-variables">Environment variables<a class="headerlink" href="#environment-variables" title="Permanent link">&para;</a></h2>
+<p>Defaults are defined in <code>smokemon/config.py</code>.</p>
+<h3 id="signal-registry">Signal registry<a class="headerlink" href="#signal-registry" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>var</th>
+<th>default</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SMOKEMON_SIGNAL_MAX</code></td>
+<td><code>48</code></td>
+<td>max distinct <code>(signal, entity)</code> pairs held in memory</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_SIGNAL_RING</code></td>
+<td><code>64</code></td>
+<td>samples retained per signal</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_SIGNAL_STALE_S</code></td>
+<td><code>600</code></td>
+<td>mark an open signal as <code>stale</code> after this much silence</td>
+</tr>
+</tbody>
+</table>
+<h3 id="baseline">Baseline<a class="headerlink" href="#baseline" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>var</th>
+<th>default</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SMOKEMON_BASELINE_TAU_S</code></td>
+<td><code>86400</code></td>
+<td>EWMA time constant, wall-clock seconds</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_BASELINE_GATE_Z</code></td>
+<td><code>4.0</code></td>
+<td>winsorising threshold; beyond this a sample's weight is divided by <code>\|z\|</code></td>
+</tr>
+<tr>
+<td><code>SMOKEMON_BASELINE_MAX_N</code></td>
+<td><code>100000</code></td>
+<td>saturation point of the warmup counter</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_BASELINE_FLUSH_S</code></td>
+<td><code>900</code></td>
+<td>max interval between disk flushes; also the worst-case learning lost to a crash</td>
+</tr>
+</tbody>
+</table>
+<h3 id="rules">Rules<a class="headerlink" href="#rules" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>var</th>
+<th>default</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SMOKEMON_RULES</code></td>
+<td><code>""</code></td>
+<td>sparse per-field rule overrides (see above)</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_THROTTLE_TEMP</code></td>
+<td><code>80</code></td>
+<td>°C at which the SoC throttles; <code>host.temp</code>'s trip/clear derive from it</td>
+</tr>
+</tbody>
+</table>
+<h3 id="incidents-and-evidence">Incidents and evidence<a class="headerlink" href="#incidents-and-evidence" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>var</th>
+<th>default</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SMOKEMON_INCIDENT_PRE</code></td>
+<td><code>6</code></td>
+<td><code>pre</code>-phase samples captured at trip time</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_INCIDENT_POST</code></td>
+<td><code>3</code></td>
+<td><code>post</code>-phase samples captured at close</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_INCIDENT_DURING_MAX</code></td>
+<td><code>24</code></td>
+<td>hard cap on <code>during</code> samples per incident</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_INCIDENT_DURING_HEAD</code></td>
+<td><code>6</code></td>
+<td>leading <code>during</code> samples kept at native cadence</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_INCIDENT_DURING_STEP0</code></td>
+<td><code>60</code></td>
+<td>first ladder step, seconds</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_INCIDENT_DURING_GROWTH</code></td>
+<td><code>2.0</code></td>
+<td>ladder step multiplier</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_INCIDENT_DURING_STEP_MAX</code></td>
+<td><code>3600</code></td>
+<td>ladder step ceiling, seconds</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_INCIDENT_MAX_OPEN</code></td>
+<td><code>16</code></td>
+<td>beyond this many concurrent incidents, new ones record transitions only</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_INCIDENT_MAX_OPEN_S</code></td>
+<td><code>86400</code></td>
+<td>interval for a persistence checkpoint or relative-rule expiry</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_INCIDENT_REOPEN_WINDOW_S</code></td>
+<td><code>900</code></td>
+<td>re-trip within this of the close continues the same <code>uid</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="operation">Operation<a class="headerlink" href="#operation" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>var</th>
+<th>default</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SMOKEMON_DETECT_DRYRUN</code></td>
+<td><code>0</code></td>
+<td>run the full detector but log what it <em>would</em> have written instead of writing it</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_HEARTBEAT_INTERVAL</code></td>
+<td><code>300</code></td>
+<td>agent status, coverage and slow trends used to judge liveness</td>
+</tr>
+<tr>
+<td><code>SMOKEMON_NODE</code></td>
+<td>hostname</td>
+<td>the node half of <code>incident_key</code> = <code>NODE/signal/entity</code></td>
+</tr>
+</tbody>
+</table>
+<p>Dry run suppresses incident persistence. Heartbeats, probe events and periodic
+baseline writes can still reach disk. Use a separate database and no hub URL
+when testing rules in isolation.</p>
+<hr />
+<h2 id="write-budget">Write budget<a class="headerlink" href="#write-budget" title="Permanent link">&para;</a></h2>
+<p>The benchmark simulates one loss signal every 10 seconds, three host signals
+every 30 seconds, heartbeats every 300 seconds and baseline flushes every 900
+seconds. It runs the detector and SQLite locally without live probes, shipping
+or pruning. Compare a healthy day, two short incidents and a day of continuous
+packet loss with the following commands.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>python3<span class="w"> </span>scripts/bench_write_budget.py<span class="w"> </span>--incidents-per-day<span class="w"> </span><span class="m">0</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>python3<span class="w"> </span>scripts/bench_write_budget.py
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>python3<span class="w"> </span>scripts/bench_write_budget.py<span class="w"> </span>--continuous-loss
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Simulated day</th>
+<th style="text-align: right;">SQLite commits</th>
+<th style="text-align: right;">Heartbeats</th>
+<th style="text-align: right;">Incident samples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Healthy</td>
+<td style="text-align: right;">384</td>
+<td style="text-align: right;">288</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>Two three-minute incidents</td>
+<td style="text-align: right;">398</td>
+<td style="text-align: right;">288</td>
+<td style="text-align: right;">34</td>
+</tr>
+<tr>
+<td>Continuous 100% loss</td>
+<td style="text-align: right;">406</td>
+<td style="text-align: right;">288</td>
+<td style="text-align: right;">24</td>
+</tr>
+</tbody>
+</table>
+<p>These example results use Python 3.12 with the default configuration.
+The benchmark counts SQLite <code>COMMIT</code> statements. Summed growth of the DB and
+WAL can undercount writes when space is reused. Linux also provides a process
+write counter in <code>/proc/self/io</code>. Neither measure directly reports SD card wear.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.sections", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.js"></script>
+      
+        <script src="https://stevoo.net/map.js"></script>
+      
+    
+  </body>
+</html>

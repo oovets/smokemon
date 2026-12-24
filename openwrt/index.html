@@ -1,0 +1,879 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="incident-centric network + host monitoring for the edge — anomalies detected on-node, only incidents and their evidence stored, in stdlib python and ~30 mb of ram. no cloud, no dependencies, nothing to install but python.">
+      
+      
+      
+        <link rel="canonical" href="https://oovets.github.io/smokemon/openwrt/">
+      
+      
+        <link rel="prev" href="../INSTALL/">
+      
+      
+        <link rel="next" href="../operations/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>OpenWrt - smokemon</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../extra.css">
+    
+      <link rel="stylesheet" href="https://stevoo.net/theme.css">
+    
+      <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#lightweight-openwrt-node" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="/" title="smokemon" class="md-header__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            smokemon
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              OpenWrt
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="/" title="smokemon" class="md-nav__button md-logo" aria-label="smokemon" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    smokemon
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    readme
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INSTALL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenWrt
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenWrt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#measurements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measurements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#prepare-a-new-installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Prepare a new installation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-fleet-updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional fleet updates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verify-and-maintain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verify and maintain
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fleet-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fleet migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../package/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    probes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../detector-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    detector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-incident-pivot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    incident pivot (adr)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="lightweight-openwrt-node">Lightweight OpenWrt node<a class="headerlink" href="#lightweight-openwrt-node" title="Permanent link">&para;</a></h1>
+<p>The router samples every 60 seconds. Its procd service sends one compact JSON
+line over the existing SSH service on the hub host. The router needs ucode
+with fs and ubus, jsonfilter, BusyBox ping, awk, nslookup and Dropbear dbclient.
+The tested device is a TP-Link Archer C7 v2 running OpenWrt 25.12.5.</p>
+<p>The hub host runs a restricted submission program and a separate receiver.
+The receiver uses the regular Smokemon detector, shipper and retention code.
+Only the receiver and hub need SQLite. The global ingestion key stays on the
+hub host. This setup handles <strong>one router per receiver</strong>.</p>
+<h2 id="measurements">Measurements<a class="headerlink" href="#measurements" title="Permanent link">&para;</a></h2>
+<ul>
+<li>CPU and WAN/LAN bit rates come from successive samples on the same boot.
+  The first report, a reset counter and long gaps leave the affected rate blank.
+  WAN and LAN count traffic at different interfaces. Do not sum them.</li>
+<li>The Wi-Fi tab shows the router as an access point. Each sample counts
+  associated stations across local hostapd interfaces (<code>wifi_clients</code>), those
+  with a valid signal reading (<code>wifi_measured</code>) and the subset below −75 dBm
+  (<code>wifi_weak</code>). The mean and weakest readings (<code>wifi_rssi_dbm</code> and
+  <code>wifi_rssi_min_dbm</code>) describe reception at the router. Both are blank when
+  no signal is available. If a hostapd query fails, all five fields stay blank.
+  Older probes report only the associated count and mean. The station table
+  stays on the router, so individual clients cannot be tracked across samples.
+  WAN ping measurements describe the router's upstream link. The ath10k
+  temperature is the radio temperature.</li>
+<li>Load, available memory, connection tracking, link state and a DNS A query
+  to the local resolver for <code>example.org</code> complete the system checks.</li>
+<li>Each cycle reads the WAN layer-3 device and default IPv4 gateway from
+  <code>network.interface.wan</code> via ubus. Three ICMP requests to the configured target
+  and three to that gateway bind to the same device with <code>ping -I</code>. An offline
+  WAN leaves those measurements blank. On links without an IPv4 next hop only
+  the target is probed. There is no fallback to another interface.</li>
+<li>On the tested BusyBox build, <code>-W</code> accepts whole seconds. A separate
+  <code>ping -c 1 -W 1</code> per request gives each request a 1,000 ms reply timeout.
+  Loss counts unanswered requests. Late replies took over 50 ms and arrived
+  before timeout. Both percentages use the number sent. A missing summary,
+  failed bind or failed send leaves that path unmeasured. The heartbeat RTT
+  is the median of received target replies. The mean is available in
+  <code>router_json.ping_rtt_mean_ms</code>. Earlier senders reported only the mean.</li>
+<li>Heartbeats include <code>ping_iface</code>, <code>ping_gateway</code>, <code>ping_timeout_ms</code>,
+  <code>ping_late_ms</code>, <code>ping_loss_pct</code>, <code>ping_late_pct</code>, <code>ping_gateway_loss_pct</code>
+  and <code>ping_gateway_late_pct</code>. Gateway loss and late replies provide context
+  for target incidents. A gateway that ignores ICMP does not increase external loss.</li>
+<li>The receiver checks WAN, LAN, DNS, connection tracking, memory, packet loss,
+  late replies, median RTT and average Wi-Fi signal. Sustained failures use standard incident handling.
+  The hub marks stale reporters from the last successful measurement.</li>
+</ul>
+<p>The router holds the sample in RAM only during delivery. An unreachable receiver
+leaves a gap. After acceptance the receiver stores it on the hub host and retries
+delivery to the hub. An SSH acknowledgement confirms the receiver commit.
+Use the fleet view to verify hub delivery.</p>
+<h2 id="prepare-a-new-installation">Prepare a new installation<a class="headerlink" href="#prepare-a-new-installation" title="Permanent link">&para;</a></h2>
+<p>These instructions assume a Linux systemd hub with Python 3.10 or later and
+OpenSSH. The example uses a hub archive at <code>/usr/local/lib/smokemon-hub.pyz</code> and
+the existing secret in <code>/etc/smokemon-hub.env</code>. Adapt both paths in the service if
+the installation uses other names. Back up the hub first. Build the archive from
+the same checkout with <code>bash scripts/build-pyz.sh</code>, install it on the hub and
+restart the hub service before starting the receiver. Nullable heartbeat columns are
+added on startup. Older nodes can continue sending data. Upgrade the receiver
+before deploying the new router scripts, as it rejects unrecognized fields.</p>
+<ol>
+<li>
+<p>Reserve stable LAN addresses. Verify both SSH host identities. Generate a
+   dedicated Ed25519 key on the router as root. Keep the private key there.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nb">umask</span><span class="w"> </span><span class="m">077</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>mkdir<span class="w"> </span>-p<span class="w"> </span>/etc/smokemon
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="nb">test</span><span class="w"> </span>!<span class="w"> </span>-e<span class="w"> </span>/etc/smokemon/id_dropbear<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>dropbearkey<span class="w"> </span>-t<span class="w"> </span>ed25519<span class="w"> </span>-f<span class="w"> </span>/etc/smokemon/id_dropbear
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>dropbearkey<span class="w"> </span>-y<span class="w"> </span>-f<span class="w"> </span>/etc/smokemon/id_dropbear
+</code></pre></div>
+</li>
+<li>
+<p>Copy the verified hub host public key entries into the router's
+   <code>/root/.ssh/known_hosts</code>, using the hub LAN address as the host field.
+   Preserve existing entries. Collect host keys through a trusted connection.
+   The service explicitly sets <code>HOME=/root</code> and requires host key checking.</p>
+</li>
+<li>
+<p>On the hub host, run the following once as root from <code>deploy/openwrt</code>.
+   Confirm both service account names are unused. The SSH login shell accepts
+   only <code>submit</code> and forwards one line of at most 4096 bytes to a local socket.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>install<span class="w"> </span>-m<span class="w"> </span><span class="m">755</span><span class="w"> </span>submit.py<span class="w"> </span>/usr/local/lib/smokemon-openwrt-submit
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>useradd<span class="w"> </span>--system<span class="w"> </span>--user-group<span class="w"> </span>--home-dir<span class="w"> </span>/var/lib/smoke-openwrt<span class="w"> </span>--no-create-home<span class="w"> </span>--shell<span class="w"> </span>/usr/local/lib/smokemon-openwrt-submit<span class="w"> </span>smoke-openwrt
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>useradd<span class="w"> </span>--system<span class="w"> </span>--user-group<span class="w"> </span>--home-dir<span class="w"> </span>/var/lib/smokemon-openwrt<span class="w"> </span>--no-create-home<span class="w"> </span>--shell<span class="w"> </span>/usr/sbin/nologin<span class="w"> </span>smokemon-openwrt
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>install<span class="w"> </span>-d<span class="w"> </span>-o<span class="w"> </span>root<span class="w"> </span>-g<span class="w"> </span>smoke-openwrt<span class="w"> </span>-m<span class="w"> </span><span class="m">750</span><span class="w"> </span>/var/lib/smoke-openwrt<span class="w"> </span>/var/lib/smoke-openwrt/.ssh
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>install<span class="w"> </span>-m<span class="w"> </span><span class="m">600</span><span class="w"> </span>receiver.env.example<span class="w"> </span>/etc/smokemon-openwrt.env
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>install<span class="w"> </span>-m<span class="w"> </span><span class="m">644</span><span class="w"> </span>smokemon-openwrt.service<span class="w"> </span>/etc/systemd/system/
+</code></pre></div>
+</li>
+<li>
+<p>Install a <strong>single</strong> entry in <code>/var/lib/smoke-openwrt/.ssh/authorized_keys</code>,
+   owned by root, group <code>smoke-openwrt</code>, mode 0640. Substitute the router's
+   LAN source IP and the public key from step 1.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>restrict,from="ROUTER_LAN_IP",command="submit" ssh-ed25519 ROUTER_PUBLIC_KEY smokemon-openwrt
+</code></pre></div>
+</li>
+<li>
+<p>Edit <code>/etc/smokemon-openwrt.env</code>. Set a unique node name, the site and
+   the actual hub ingestion URL including <code>/ingest</code>. A hub bound only to its
+   Tailscale address needs that address in the URL. Keep the key in the hub's
+   existing environment file. Run <code>systemctl daemon-reload</code> and
+   <code>systemctl enable --now smokemon-openwrt.service</code>.</p>
+</li>
+<li>Copy <code>probe.uc</code> and <code>sender.sh</code> to <code>/usr/lib/smokemon/</code> on the router and
+   <code>smokemon.init</code> to <code>/etc/init.d/smokemon</code>. Set both shell scripts to mode</li>
+<li>
+<p>Configure the destination and an ICMP target on the router.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">test</span><span class="w"> </span>-e<span class="w"> </span>/etc/config/smokemon<span class="w"> </span><span class="o">||</span><span class="w"> </span>touch<span class="w"> </span>/etc/config/smokemon
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>uci<span class="w"> </span><span class="nb">set</span><span class="w"> </span>smokemon.main<span class="o">=</span>smokemon
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>uci<span class="w"> </span><span class="nb">set</span><span class="w"> </span>smokemon.main.desk<span class="o">=</span><span class="s1">'HUB_LAN_IP'</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>uci<span class="w"> </span><span class="nb">set</span><span class="w"> </span>smokemon.main.target<span class="o">=</span><span class="s1">'1.1.1.1'</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>uci<span class="w"> </span>commit<span class="w"> </span>smokemon
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>/usr/lib/smokemon/sender.sh<span class="w"> </span>--sample
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>/etc/init.d/smokemon<span class="w"> </span><span class="nb">enable</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>/etc/init.d/smokemon<span class="w"> </span>start
+</code></pre></div>
+<p>Keep the router key, configuration, pinned host keys and
+custom service files in the device's protected backup for firmware upgrades.</p>
+</li>
+</ol>
+<h2 id="optional-fleet-updates">Optional fleet updates<a class="headerlink" href="#optional-fleet-updates" title="Permanent link">&para;</a></h2>
+<p>The <strong>Update all nodes</strong> button can also update the router's <code>sender.sh</code>
+and <code>probe.uc</code>. The update service polls every two minutes over the same
+outbound SSH connection settings as the sender. No inbound service is
+required on the router. Enable this only if the pinned hub host is trusted
+to supply code that will run as root on the router.</p>
+<ol>
+<li>On the hub host, install the current <code>submit.py</code> as shown above. Build
+   the hub with <code>scripts/build-pyz.sh</code> and install the archive as
+   <code>/usr/local/lib/smokemon-hub.pyz</code> owned by root, mode 0755. Configure
+   the hub's fleet updates and include the receiver's node name and
+   <strong>receiver source IP</strong> in <code>SMOKEMON_UPDATE_LEGACY</code>. The receiver
+   posts to the hub on the same host, so this is usually the hub's own
+   Tailscale address. Use a literal Tailscale or loopback IPv4 address
+   for <code>SMOKEMON_HUB_URL</code>. Restart the hub and receiver.</li>
+<li>
+<p>On the router, copy <code>deploy/openwrt/update.sh</code> to
+   <code>/usr/lib/smokemon/update.sh</code> and <code>deploy/openwrt/update.init</code> to
+   <code>/etc/init.d/smokemon-update</code>. Keep both files owned by root. Run</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>chmod<span class="w"> </span><span class="m">755</span><span class="w"> </span>/usr/lib/smokemon/update.sh<span class="w"> </span>/etc/init.d/smokemon-update
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>/etc/init.d/smokemon-update<span class="w"> </span><span class="nb">enable</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>/etc/init.d/smokemon-update<span class="w"> </span>start
+</code></pre></div>
+</li>
+<li>
+<p>Check <strong>Sites &amp; nodes</strong> for the router's update status. The target
+   digest is SHA-256 over <code>sender.sh</code> followed by <code>probe.uc</code>. Changes
+   to Linux code alone leave the router current.</p>
+</li>
+</ol>
+<p>The receiver accepts a bounded update poll separately from a sample.
+It supplies the configured node identity and never advances the heartbeat
+on a poll. For a queued job, the restricted SSH program returns only the
+two fixed files from the installed archive after checking the digest.
+The updater checks the digest and tests the scripts before restarting
+<code>smokemon</code>. A failed startup or an interrupted replacement restores the
+previous pair. Pending results survive reboots and are retried after loss
+of connectivity. Idle checks use RAM. The updater, procd services, SSH
+configuration and router firmware remain outside this update process.</p>
+<p>To opt out, stop and disable <code>smokemon-update</code> on the router. The original
+sender can continue reporting independently.</p>
+<h2 id="verify-and-maintain">Verify and maintain<a class="headerlink" href="#verify-and-maintain" title="Permanent link">&para;</a></h2>
+<p>On the router, use <code>/etc/init.d/smokemon status</code> and <code>logread | grep -i smokemon</code>.
+The sender logs delivery failures and recovery once per change. On the hub host,
+check <code>systemctl status smokemon-openwrt</code> and <code>journalctl -u smokemon-openwrt</code>.
+In the dashboard open <strong>Sites &amp; nodes</strong>. Verify that at least two reports
+arrive and that the WAN and LAN rates change. The router tile links to trends.</p>
+<p>To remove the integration, stop and disable <code>smokemon</code> on the router, revoke
+the dedicated SSH key on the hub host and disable the receiver with
+<code>systemctl disable --now smokemon-openwrt</code>. Keep unrelated SSH host keys intact.
+The hub retains existing history under its normal retention policy.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.sections", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.js"></script>
+      
+        <script src="https://stevoo.net/map.js"></script>
+      
+    
+  </body>
+</html>
