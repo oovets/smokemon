@@ -468,7 +468,7 @@ hub (smokemon.hub)
   SMOKEMON_HUB_PORT        port                   (default 8765)
   SMOKEMON_HUB_SECRET      shared secret          (must match the nodes)
   SMOKEMON_HUB_MAX_BODY    max POST bytes         (default 64 MiB)
-  SMOKEMON_HUB_CACHE_TTL_S short-TTL cache for the aggregate endpoints (default 20; 0=off)
+  SMOKEMON_HUB_CACHE_TTL_S default aggregate response lifetime in seconds (20, 0 disables response and Wi-Fi ranking caches)
 
 hub notification settings
   SMOKEMON_NOTIFY_PRIVATE_ORIGINS  comma-separated exact origins for private webhooks (default empty)
@@ -764,6 +764,19 @@ when the window ends.
 `GET /api/overview?at=UNIX_SECONDS` returns the overview as the hub saw it at that
 moment, rebuilt from the transition log and heartbeats (up to the longest history
 window). The dashboard uses it for its replay strip.
+
+`GET /api/replay-marks` returns the node, signal, opening time and severity
+rank for the first 200 incidents in the 24-hour feed. Open an incident to
+load its complete sequence of transitions and evidence.
+
+The hub uses separate read-only SQLite connections for the live overview,
+Wi-Fi ranking and other queries. It keeps live summaries for three seconds
+and Wi-Fi responses for 30 seconds. On startup it builds the last day of
+Wi-Fi totals in the background. Subsequent requests reuse complete half-hour
+totals and recalculate changed intervals and the two edges of the window.
+Set `SMOKEMON_HUB_CACHE_TTL_S=0` to disable those caches for troubleshooting.
+Dashboard scripts and styles use content-versioned URLs. Restart the hub
+after replacing them. Each request still checks operator permissions.
 
 If the secret is still the default `changeme`, the hub logs a warning at startup and refuses ingest.
 

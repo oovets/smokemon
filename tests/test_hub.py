@@ -15,7 +15,7 @@ import urllib.request
 
 import pytest
 
-from smokemon import config, core, hub, hubapi, schema
+from smokemon import config, core, hub, hubapi, schema, wifiapi
 
 NOW = 1_000_000.0
 
@@ -211,6 +211,83 @@ def test_deleted_routes_are_gone(hub_ready):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_replay_marks_use_the_same_page_without_transition_payloads(hub_ready):
+    now = time.time()
+    hub.ingest(_payload(now - 100))
+    schema.insert(hub_ready, "incidents", [
+        dict(ts=now - i, opened_ts=now - i, transition="open", severity="warn",
+             signal="ping.loss", entity="1.1.1.1", uid=f"repeat-{i}") for i in range(1, 202)
+    ], node="testnode")
+    hub_ready.commit()
+    feed = hubapi.incidents_feed(hub_ready, now=now)
+    expected = [{k: i[k] for k in ("node", "signal", "severity_rank", "opened_ts")} for i in feed["incidents"]]
+    assert len(expected) == 200 and feed["truncated"]
+    srv = _server()
+    try:
+        _, body, _ = _get(srv.server_address[1], "/api/replay-marks")
+        assert json.loads(body) == {"incidents": expected}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_dashboard_compression_is_negotiated_without_caching_permissions(hub_ready, monkeypatch):
+    monkeypatch.setattr(config, "HUB_CACHE_TTL_S", 20)
+    for i in range(4):
+        hub.ingest(_payload(time.time() - 150, f"node-{i}"))
+    srv = _server()
+    try:
+        port = srv.server_address[1]
+        _, original, _ = _get(port, "/api/overview")
+        assert len(original) > 2048
+        for encoding, compress in (("br, gzip", True), ("GZip; q=0.5", True), ("gzip;q=0, *", False),
+                                   ("br", False), ("gzip;q=broken", False)):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/overview", headers={"Accept-Encoding": encoding})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                body = r.read()
+                assert r.headers["Cache-Control"] == "no-store"
+                assert r.headers["Vary"] == "Accept-Encoding"
+                assert int(r.headers["Content-Length"]) == len(body)
+                assert r.headers.get("Content-Encoding") == ("gzip" if compress else None)
+                assert (gzip.decompress(body) if compress else body) == original
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_live_overview_and_permissions_do_not_queue_behind_history(hub_ready, hub_db, monkeypatch):
+    live = core.connect_ro(str(hub_db))
+    monkeypatch.setattr(hub, "_live_conn", live)
+    srv = _server()
+    try:
+        with hub._read_lock:
+            status, body, _ = _get(srv.server_address[1], "/api/overview")
+            assert status == 200 and "can_invite" in json.loads(body)
+        assert not live.in_transaction
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        live.close()
+
+
+def test_wifi_prefill_and_live_reads_use_separate_snapshots(hub_ready, hub_db, monkeypatch):
+    reader = core.connect_ro(str(hub_db))
+    cache = wifiapi.RankCache()
+    monkeypatch.setattr(hub, "_wifi_conn", reader)
+    monkeypatch.setattr(hub, "_rank_cache", cache)
+    monkeypatch.setattr(config, "HUB_CACHE_TTL_S", 20)
+    try:
+        hub._warm_wifi()
+        assert cache._conn is reader and not reader.in_transaction
+        assert "wifi" in hub._resp_cache
+        assert not hub._wifi_overview()["nodes"]
+        hub.ingest(_payload(time.time() - 150))
+        monkeypatch.setattr(config, "HUB_CACHE_TTL_S", 0)
+        assert len(hub._wifi_overview()["nodes"]) == 1
+    finally:
+        reader.close()
 
 
 def test_incident_detail_route_404s_for_an_unknown_uid(hub_ready):

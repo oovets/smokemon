@@ -7,12 +7,13 @@ actually used it. Missing measurements are unknown, including silent nodes.
 from __future__ import annotations
 
 import json
+import math
 import re
 import statistics
 import time
 from collections import defaultdict, deque
 
-from . import band_status, hubapi, query
+from . import band_status, config, hubapi, query
 
 
 def _object(raw):
@@ -188,16 +189,13 @@ def _pct(n, total):
     return round(100 * min(n, total) / total, 1) if total else None
 
 
-def _rank_sites(conn, since, now, snapshot):
-    """Apply hub assignments to the full window, otherwise keep each reported site."""
-    columns = query._heartbeat_cols(conn)
-    if "wifi_json" not in columns:
-        return []
+def _rank_totals(conn, icmp, start, end, *, inclusive=False):
+    """Keep the original site until the current overrides are known."""
     groups = {}
-    icmp = "ping_gateway_icmp" if "ping_gateway_icmp" in columns else "NULL"
+    upper = "<=" if inclusive else "<"
     sql = f"""SELECT node,site,ping_iface,wifi_json,ping_gateway_loss_pct,ping_loss_pct,{icmp}
-              FROM heartbeats WHERE ts BETWEEN ? AND ? AND wifi_json IS NOT NULL"""
-    for node, site, route, raw, gateway, external, mode in conn.execute(sql, (since, now)):
+              FROM heartbeats WHERE ts>=? AND ts{upper}? AND wifi_json IS NOT NULL"""
+    for node, site, route, raw, gateway, external, mode in conn.execute(sql, (start, end)):
         w = _object(raw)
         if _mode(w, route) != "wifi" or not _observed(w):
             continue
@@ -209,18 +207,83 @@ def _rank_sites(conn, since, now, snapshot):
                     or (bool(route) and mode != "filtered" and _both_lossy(gateway, external)))
         if median is None and not affected:
             continue
-        override = snapshot.get(node, {}).get("site_override")
-        key = (site if override is None else override) or node
+        key = (node, site)
         if key not in groups:
-            groups[key] = dict(site=key, nodes=set(), windows=0, bad=0, weak=0, samples=0, disconnects=0, roams=0)
+            groups[key] = dict(windows=0, bad=0, weak=0, samples=0, disconnects=0, roams=0)
         g = groups[key]
-        g["nodes"].add(node)
         g["windows"] += 1
         g["bad"] += int(affected)
         g["weak"] += _count(w.get("weak")) or 0
         g["samples"] += _count(w.get("rssi_samples")) or 0
         g["disconnects"] += drops
         g["roams"] += _count(w.get("roams")) or 0
+    return groups
+
+
+class RankCache:
+    """Per-reader site totals for at most 48 complete half-hours. No raw JSON.
+
+    The hub serializes calls on one WAL snapshot per response. Heartbeats are
+    append-only except for retention. Counting all rows and checking the newest
+    local ID uses the covering timestamp index and detects backfills and purges.
+    """
+
+    _SPAN = 1800
+    _MAX_GROUPS = 512
+
+    def __init__(self):
+        self._conn = None
+        self._buckets = {}
+
+    def totals(self, conn, icmp, since, now):
+        previous = self._buckets if self._conn is conn else {}
+        buckets = {}
+        # A prune can free the highest rowid for immediate reuse. If retention
+        # reaches inside the last day, never cache a bucket eligible for pruning.
+        keep = config.HUB_RETENTION_DAYS
+        floor = now - 86400 * keep if 0 < keep < 1 else since
+        start = min(now, math.ceil(floor / self._SPAN) * self._SPAN)
+        if start > since:
+            yield _rank_totals(conn, icmp, since, start)
+        while start + self._SPAN <= now:
+            end = start + self._SPAN
+            stamp = conn.execute("SELECT COUNT(*),MAX(id) FROM heartbeats WHERE ts>=? AND ts<?",
+                                 (start, end)).fetchone()
+            old = previous.get(start)
+            if old and old[0] == stamp:
+                totals = old[1]
+            else:
+                totals = _rank_totals(conn, icmp, start, end) if stamp[0] else {}
+            # Unusual cardinalities or oversized labels still count in the
+            # response but must not pin unbounded client data between polls.
+            if len(totals) <= self._MAX_GROUPS and all(len(n or "") <= 255 and len(s or "") <= 255 for n, s in totals):
+                buckets[start] = stamp, totals
+            yield totals
+            start = end
+        # Half-open buckets above. Include a reading exactly at 'now' once.
+        yield _rank_totals(conn, icmp, start, now, inclusive=True)
+        self._conn, self._buckets = conn, buckets
+
+
+def _rank_sites(conn, since, now, snapshot, cache=None):
+    """Apply hub assignments to the full window, otherwise keep each reported site."""
+    columns = query._heartbeat_cols(conn)
+    if "wifi_json" not in columns:
+        return []
+    icmp = "ping_gateway_icmp" if "ping_gateway_icmp" in columns else "NULL"
+    chunks = (cache.totals(conn, icmp, since, now) if cache else
+              (_rank_totals(conn, icmp, since, now, inclusive=True),))
+    groups = {}
+    for totals in chunks:
+        for (node, site), counts in totals.items():
+            override = snapshot.get(node, {}).get("site_override")
+            key = (site if override is None else override) or node
+            if key not in groups:
+                groups[key] = dict(site=key, nodes=set(), **dict.fromkeys(counts, 0))
+            g = groups[key]
+            g["nodes"].add(node)
+            for name, value in counts.items():
+                g[name] += value
     for g in groups.values():
         g["nodes"] = len(g["nodes"])
         g["bad_pct"] = _pct(g.pop("bad"), g["windows"])
@@ -228,14 +291,14 @@ def _rank_sites(conn, since, now, snapshot):
     return sorted(groups.values(), key=lambda s: (-s["bad_pct"], -s["disconnects"], -s["windows"], s["site"]))
 
 
-def overview(conn, now=None):
+def overview(conn, now=None, *, cache: RankCache | None = None):
     now = time.time() if now is None else now
     since = now - 86400
     snapshot = hubapi._snapshot(conn, now)
     rows = [_row(s) for s in snapshot.values()]
     order = {"poor": 0, "fair": 1, "unknown": 2, "good": 3}
     rows.sort(key=lambda r: (r["mode"] != "wifi", order[r["quality"]], r["rssi"] or 0, r["node"]))
-    return {"now": now, "since": since, "nodes": rows, "sites": _rank_sites(conn, since, now, snapshot)}
+    return {"now": now, "since": since, "nodes": rows, "sites": _rank_sites(conn, since, now, snapshot, cache)}
 
 
 def _events(w, since, now):

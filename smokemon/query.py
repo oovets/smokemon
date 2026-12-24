@@ -70,14 +70,39 @@ def load_ext_events(conn, since, until, node=None, limit: int = 20):
 _TERMINAL = ("close", "stale", "expired")
 
 
-def load_incidents(conn, since, until, node=None, uid=None, *, picked=None) -> list[dict]:
+def _summary_filter(until):
+    """Seek the few source rows the overview's reducer needs for each picked UID."""
+    # Keep the cut inside *every* seek. A late upload, clock step or replay
+    # can make either arrival order or wall time disagree with source order.
+    # Selecting rowids lets SQLite deduplicate coincident anchors via IN.
+    def seek(where="", direction="DESC"):
+        return f"""(SELECT id FROM incidents INDEXED BY ix_incidents_uid_node_source
+                    WHERE uid=s.uid AND node=s.node AND ts<=? {where}
+                    ORDER BY coalesce(src_id,id) {direction},id {direction} LIMIT 1)"""
+
+    ids = [
+        seek(direction="ASC"),  # signal, entity, rule identity and initial opening
+        seek(),  # state and generation
+        seek("AND transition IN ('open','reopen')"),  # latest evaluation and AP episode
+        seek("AND worst_value IS NOT NULL"),
+        seek("AND opened_ts IS NOT NULL"),
+        # A nonterminal resets duration even if an earlier close had a value.
+        seek("AND (duration_s IS NOT NULL OR transition NOT IN ('close','stale','expired'))"),
+    ]
+    return "i.id IN (" + ",".join(ids) + ")", [until] * len(ids)
+
+
+def load_incidents(conn, since, until, node=None, uid=None, *, picked=None, summary=False) -> list[dict]:
     """One dict per incident, reduced from the append-only transition rows in `incidents`.
 
     Reduce transitions in source order. The optional projection selects a page of
     (node, uid) pairs before reduction. Newest first. An incident whose open
     predates `since` is still returned from whatever transitions fall in the window -- with
     opened_ts recovered from the column the node stamps on every row, so a window that catches
-    only the close still reports the true start."""
+    only the close still reports the true start.
+
+    With summary=True for a picked hub page, transitions contain only the
+    anchors needed by the dashboard. Feeds and details need the full list."""
     fields = ("node,uid,ts,transition,signal,entity,severity,worst_value,"
               "opened_ts,duration_s,threshold,baseline,baseline_mad,z,detail,rule_hash,value")
     cols = ",".join("i." + name for name in fields.split(","))
@@ -86,13 +111,16 @@ def load_incidents(conn, since, until, node=None, uid=None, *, picked=None) -> l
     cols += ",i.generation" if "generation" in names else ",'legacy'"
     cols += "".join(",i." + key if key in names else ",NULL" for key in schema.PING_PATH)
     order = "coalesce(i.src_id,i.id)" if is_hub else "i.id"
+    compact = summary and picked is not None and is_hub and conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name='ix_incidents_uid_node_source'"
+    ).fetchone() is not None
     if picked is not None:
         # Force the short list to drive indexed lookups, even for an active
         # incident opened long before the start of the displayed history.
         subset, params = picked
-        sql = (f"SELECT {cols} FROM ({subset}) s CROSS JOIN incidents i "
-               "WHERE i.uid=s.uid AND i.node=s.node AND i.ts<=?")
-        params = [*params, until]
+        where, values = _summary_filter(until) if compact else ("i.uid=s.uid AND i.node=s.node AND i.ts<=?", [until])
+        sql = f"SELECT {cols} FROM ({subset}) s CROSS JOIN incidents i WHERE {where}"
+        params = [*params, *values]
     else:
         criteria = ["i.ts BETWEEN ? AND ?"]
         params = [since, until]
@@ -105,9 +133,16 @@ def load_incidents(conn, since, until, node=None, uid=None, *, picked=None) -> l
         sql = f"SELECT {cols} FROM incidents i WHERE " + " AND ".join(criteria)
     rows = conn.execute(sql + f" ORDER BY {order}", params).fetchall()
     out: dict[tuple, dict] = {}
+    incomplete = set()
     for (n, uid_, ts, transition, signal, entity, severity, worst, opened, dur,
          thresh, base, mad, z, detail, rhash, value, generation, *path) in rows:
         inc = out.get((n, uid_))
+        # A normal stream has one initial open, then reopens with their
+        # own evaluation. Only replay anomalous or incomplete UIDs.
+        if compact and ((inc is None) != (transition == "open")
+                        or (inc and (inc["signal"] != signal or inc["generation"] != generation))
+                        or (transition in ("open", "reopen") and severity is None)):
+            incomplete.add((n, uid_))
         if inc is None:
             inc = out[(n, uid_)] = {
                 "uid": uid_, "node": n, "signal": signal, "entity": entity,
@@ -150,6 +185,12 @@ def load_incidents(conn, since, until, node=None, uid=None, *, picked=None) -> l
             inc["ended_ts"] = None
             inc["duration_s"] = None
             inc["state"] = "ongoing"
+    for key in incomplete:
+        if len(out[key]["transitions"]) == 1:  # First and last coincide. Nothing could be missing.
+            continue
+        original = load_incidents(conn, since, until, picked=("SELECT ? AS node, ? AS uid", key))
+        if original:
+            out[key] = original[0]
     for inc in out.values():
         if inc["duration_s"] is None and inc["ended_ts"] is not None:
             inc["duration_s"] = inc["ended_ts"] - inc["opened_ts"]

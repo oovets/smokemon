@@ -97,7 +97,7 @@ async function loadMarks(id) {
   // Incident openings for the replay track; once a minute is plenty.
   const now = Date.now() / 1000;
   if (now - S.marksAt < 60) return;
-  const data = await get("/api/incidents?scope=all&hours=24&limit=200");
+  const data = await get("/api/replay-marks");
   if (id !== S.version) return;
   S.marks = replayMarks(data.incidents, now);
   S.marksAt = now;

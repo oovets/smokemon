@@ -4,6 +4,7 @@ UNIQUE(node,generation,src_id) + conflict handling in one transaction. Stdlib ht
 
 import collections
 import concurrent.futures
+import gzip
 import hmac
 import json
 import math
@@ -38,7 +39,14 @@ from . import (
 _conn = None              # writer connection: ingest + housekeeping, guarded by _lock
 _lock = threading.Lock()  # serialize writes to the single sqlite connection
 _ro_conn = None           # read-only connection: dashboard/API GETs, guarded by _read_lock
-_read_lock = threading.Lock()  # serialize reads among themselves; WAL lets them run beside ingest
+_read_lock = threading.Lock()
+# Live navigation must not queue behind a day of Wi-Fi history or a long replay.
+# Fixed WAL readers for the live overview and Wi-Fi aggregates.
+_live_conn = None
+_live_lock = threading.Lock()
+_wifi_conn = None
+_wifi_lock = threading.Lock()
+_rank_cache = None
 # Bounded number of in-flight HTTP requests so a spike cannot exhaust threads/RSS.
 _MAX_CONCURRENT = 100
 _request_sem = threading.Semaphore(_MAX_CONCURRENT)
@@ -249,14 +257,19 @@ def _clamp_int(qs: dict, name: str, default: int, lo: int, hi: int) -> int:
 _CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 
-def _ro_call(fn):
+def _ro_call(fn, *, live=False, wifi=False):
     """Keep all reads for a response on one WAL snapshot during concurrent ingest."""
-    with _read_lock:
-        _ro_conn.execute("BEGIN")
+    conn, lock = _ro_conn, _read_lock
+    if live and _live_conn is not None:
+        conn, lock = _live_conn, _live_lock
+    elif wifi and _wifi_conn is not None:
+        conn, lock = _wifi_conn, _wifi_lock
+    with lock:
+        conn.execute("BEGIN")
         try:
-            return fn(_ro_conn)
+            return fn(conn)
         finally:
-            _ro_conn.rollback()
+            conn.rollback()
 
 
 def _cached(key: str, producer, ttl: float | None = None):
@@ -304,6 +317,37 @@ def _evict_locked() -> None:
         _resp_cache_locks.pop(old, None)
 
 
+def _wifi_overview():
+    cache = _rank_cache if config.HUB_CACHE_TTL_S > 0 else None
+    return _cached("wifi", lambda: _ro_call(lambda c: wifiapi.overview(c, cache=cache), wifi=True), ttl=30)
+
+
+def _warm_wifi():
+    # The first day of radio history is expensive. Build it once after startup
+    # without blocking the listener, ingest, alert checks or other dashboard reads.
+    try:
+        _wifi_overview()
+    except Exception as exc:
+        core.log(f"Wi-Fi cache warmup failed ({type(exc).__name__})")
+
+
+def _accepts_gzip(headers):
+    """Only opt in on an explicit gzip offer with a positive quality value."""
+    for header in headers.get_all("Accept-Encoding", []):
+        for item in header.lower().split(","):
+            coding, sep, options = item.strip().partition(";")
+            if coding.strip() != "gzip":
+                continue
+            if not sep:
+                return True
+            key, _, value = options.partition("=")
+            try:
+                return key.strip() == "q" and 0 < float(value) <= 1
+            except ValueError:
+                return False
+    return False
+
+
 class Handler(BaseHTTPRequestHandler):
     # A peer that opens a connection and then stalls (half-open TCP, a node whose link dropped
     # mid-POST) otherwise holds a ThreadingHTTPServer thread forever; enough of them and the hub
@@ -311,9 +355,14 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 30
 
     def _write(self, code: int, data: bytes, content_type: str,
-               extra: dict | None = None, no_store: bool = False) -> None:
+               extra: dict | None = None, no_store: bool = False, *, compress=False) -> None:
         """Write a complete response, tolerating a client that hung up mid-flight."""
         try:
+            if compress and len(data) >= 2048:
+                extra = {**(extra or {}), "Vary": "Accept-Encoding"}
+                if _accepts_gzip(self.headers):
+                    data = gzip.compress(data, compresslevel=1, mtime=0)
+                    extra["Content-Encoding"] = "gzip"
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
@@ -329,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True  # client went away; nothing to send, don't raise
 
     def _send(self, code: int, obj: dict) -> None:
-        self._write(code, json.dumps(obj).encode(), "application/json")
+        self._write(code, json.dumps(obj).encode(), "application/json", compress=code == 200 and self.command == "GET")
 
     def _send_text(self, code: int, body: str, content_type: str) -> None:
         self._write(code, body.encode(), content_type, no_store=True)
@@ -402,9 +451,7 @@ class Handler(BaseHTTPRequestHandler):
             raise operators.Denied(403, "Use the dashboard on an authorized device.")
 
     def _do_get(self) -> None:
-        """Read-only S2/S3 surfaces. Reads go through a dedicated read-only connection under
-        _read_lock; WAL lets them run concurrently with ingest instead of queuing behind the
-        writer's _lock, so the dashboard never competes with intake."""
+        """Read-only surfaces. Live navigation and history have separate WAL readers."""
         u = urlparse(self.path)
         qs = parse_qs(u.query)
         hours = _clamp_hours(qs, annual=u.path == "/api/trends")
@@ -428,14 +475,18 @@ class Handler(BaseHTTPRequestHandler):
                                ttl=10.0)
                 return self._send_text(200, text, "text/plain; version=0.0.4; charset=utf-8")
             if u.path == "/":
-                return self._write(200, hubapi.dashboard_html().encode(), "text/html; charset=utf-8",
+                return self._write(200, hubapi.dashboard_html(versioned=True).encode(), "text/html; charset=utf-8",
                                    extra={"Content-Security-Policy": hubapi.DASHBOARD_CSP}, no_store=True)
             if u.path.startswith("/static/"):
                 # The dashboard's modules, stylesheet and fonts. hubapi.static_asset() allows only
                 # .mjs, .css and .woff2 names inside smokemon/static/, so nothing else is reachable.
-                asset = hubapi.static_asset(u.path[len("/static/"):])
+                asset = hubapi.dashboard_asset(u.path[len("/static/"):])
                 if asset is None:
                     return self._send(404, {"error": "not found"})
+                if asset[2]:
+                    return self._write(200, asset[0], asset[1], extra={
+                        "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=31536000, immutable"},
+                        compress=asset[1] != "font/woff2")
                 if asset[1] == "font/woff2":
                     # Fonts only change with scripts/vendor-fonts.sh; let the browser keep them
                     # for a day instead of refetching ~170 kB on every page load.
@@ -451,7 +502,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/fleet":
                 # short TTL: the live grid polls this every ~5s; caching collapses concurrent
                 # viewers/tabs onto one liveness pass without feeling stale.
-                data = _cached("fleet", lambda: {"fleet": _ro_call(hubapi.fleet)}, ttl=3.0)
+                data = _cached("fleet", lambda: {"fleet": _ro_call(hubapi.fleet, live=True)}, ttl=3.0)
                 return self._send(200, data)
             if u.path == "/api/storage":
                 return self._send(200, _ro_call(storage.diagnostics))
@@ -463,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/wifi":
                 node = qs.get("node", [""])[0]
                 if not node:
-                    return self._send(200, _cached("wifi", lambda: _ro_call(wifiapi.overview), ttl=30))
+                    return self._send(200, _wifi_overview())
                 hours = max(24, min(hours, 720))
                 data = _cached(f"wifi:{hours}:{node}", lambda: _ro_call(lambda c: wifiapi.history(c, node, hours)), ttl=30)
                 if data is None:
@@ -472,16 +523,18 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/overview":
                 at = _past_time(qs)
                 if at is None:
-                    data = _cached("overview",lambda: _ro_call(hubapi.overview), ttl=3)
+                    data = _cached("overview", lambda: _ro_call(hubapi.overview, live=True), ttl=3)
                 else:
                     # A moment in the past: rebuilt from the transition log and heartbeats up to
                     # `at`. Whole seconds keep the cache keys few; a past view does not change.
                     data = _cached(f"overview@{at}", lambda: _ro_call(lambda c: hubapi.overview(c, at, replay=True)), ttl=60)
                 # Permissions belong to this client, never to the shared cached snapshot.
-                reply = {**data, **_ro_call(self._operator_status),
+                reply = {**data, **_ro_call(self._operator_status, live=True),
                          "can_invite": self._install_origin() is not None and self._invite_device(),
                          "can_edit_sites": at is None and self._update_origin() is not None}
-                return self._send_bytes(200, json.dumps(reply).encode(), "application/json")
+                return self._write(200, json.dumps(reply).encode(), "application/json", no_store=True, compress=True)
+            if u.path == "/api/replay-marks":
+                return self._send(200, _cached("replay-marks", lambda: _ro_call(hubapi.replay_marks, live=True), ttl=30))
             if u.path == "/api/trends":
                 node = qs.get("node",[""])[0]
                 if not node:
@@ -529,8 +582,7 @@ class Handler(BaseHTTPRequestHandler):
                                lambda: _ro_call(lambda c: hubapi.events_log(c, node or None, sev, hours)))
                 return self._send(200, data)
             if u.path == "/api/inventory":
-                with _read_lock:
-                    return self._send(200, hubapi.inventory(_ro_conn))
+                return self._send(200, _ro_call(hubapi.inventory))
             if u.path == "/api/integrations":
                 data = _ro_call(lambda c: {**integrations.view(c), **self._operator_status(c)})
                 return self._write(200, json.dumps(data).encode(), "application/json", no_store=True)
@@ -954,7 +1006,7 @@ def _background(stop, seconds, task):
 
 
 def main() -> int:
-    global _conn, _ro_conn
+    global _conn, _ro_conn, _live_conn, _wifi_conn, _rank_cache
     if config.HUB_SECRET == "changeme":
         core.log("WARNING: SMOKEMON_HUB_SECRET is default 'changeme' - set a real secret.")
     _conn = core.connect(config.HUB_DB, check_same_thread=False)
@@ -962,6 +1014,9 @@ def main() -> int:
     # Dashboard/API reads use a separate read-only connection (opened after the schema exists)
     # so GETs read under WAL without contending on the writer's lock.
     _ro_conn = core.connect_ro(config.HUB_DB)
+    _live_conn = core.connect_ro(config.HUB_DB)
+    _wifi_conn = core.connect_ro(config.HUB_DB)
+    _rank_cache = wifiapi.RankCache()
     _hub_cols.update(
         {t: {r[1] for r in _conn.execute(f"PRAGMA table_info({t})").fetchall()} for t in schema.STD_TABLES}
     )
@@ -988,6 +1043,10 @@ def main() -> int:
                 f"alert tracking on: every {config.ALERT_EVAL_INTERVAL:.0f}s (dashboard rules only)"
             )
     srv = ThreadingHTTPServer((config.HUB_BIND, config.HUB_PORT), Handler)
+    if config.HUB_CACHE_TTL_S > 0:
+        warm = threading.Thread(target=_warm_wifi, daemon=True, name="wifi-warmup")
+        workers.append(warm)
+        warm.start()
     core.log(
         f"hub listening on {config.HUB_BIND}:{config.HUB_PORT} db={config.HUB_DB} "
         "(dashboard GET / · POST /ingest · GET /metrics /api/fleet /api/incidents "
@@ -1006,6 +1065,9 @@ def main() -> int:
         _conn.close()
         if _ro_conn is not None:
             _ro_conn.close()
+        _live_conn.close()
+        _wifi_conn.close()
+        _live_conn = _wifi_conn = _rank_cache = None
     return 0
 
 

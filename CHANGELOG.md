@@ -3,6 +3,9 @@
 ```text
 == unreleased ==
 
+- speed up the hub overview and replay slider on long-running incidents.
+  reuse wi-fi ranking totals, isolate dashboard reads from history queries
+  and cache versioned dashboard assets in the browser.
 - verify the actual wi-fi band and hub connection on return. find hidden
   networks with directed scans, retry from fallback without swapping
   priorities and require 30 minutes of degradation before a new trial.

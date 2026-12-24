@@ -20,6 +20,7 @@ from __future__ import annotations
 import html
 import re
 import time
+from functools import cache
 
 from . import analyze, apissues, config, current, evidence, query, sites, triage
 
@@ -64,7 +65,7 @@ def _liveness(age_s: float | None, interval_s: float | None) -> str:
     return "live"
 
 
-def _selected(conn, since, now, node=None, scope="all", limit=None, min_severity=1, offset=0):
+def _selected(conn, since, now, node=None, scope="all", limit=None, min_severity=1, offset=0, *, summary=False):
     def terminal(i):
         return i["transitions"][-1]["transition"] in ("close", "expired")
 
@@ -85,7 +86,9 @@ def _selected(conn, since, now, node=None, scope="all", limit=None, min_severity
         # clock must never turn every live dashboard poll into a full replay.
         # Seek just the UIDs with a future final transition and reduce those
         # through 'now'. The regular projection excludes that disjoint set.
-        future_sql = """SELECT DISTINCT i.node,i.uid FROM incidents i CROSS JOIN smoke_current c
+        # last_id points at exactly one row per (node,uid). DISTINCT would invite
+        # a full scan of the UID index instead of a seek on the timestamp.
+        future_sql = """SELECT i.node,i.uid FROM incidents i CROSS JOIN smoke_current c
             WHERE i.ts>? AND c.node=i.node AND c.uid=i.uid AND c.last_id=i.id"""
         params = [now]
         if node:
@@ -94,7 +97,7 @@ def _selected(conn, since, now, node=None, scope="all", limit=None, min_severity
         future = conn.execute(future_sql + " LIMIT 1", params).fetchone()
         take = limit + offset if future and limit is not None else limit
         selected = current.selection(since, now, node, scope, take, min_severity, 0 if future else offset)
-        rows = query.load_incidents(conn, 0, now, picked=selected)
+        rows = query.load_incidents(conn, 0, now, picked=selected, summary=summary)
         if future:
             previous = query.load_incidents(conn, 0, now, picked=(future_sql, params))
             rows.extend(i for i in previous if relevant(i))
@@ -230,11 +233,17 @@ def _network_findings(conn, rows, snapshot, now):
 def fleet(conn, now: float | None = None, replay: bool = False) -> list[dict]:
     now = time.time() if now is None else now
     snapshot = _snapshot(conn, now, replay)
-    for inc in _selected(conn, 0, now, scope="active"):
+    active = _selected(conn, 0, now, scope="active", summary=True)
+    return _fleet(snapshot, active)
+
+
+def _fleet(snapshot, active):
+    """Decorate once for both the fleet counters and the grouped overview."""
+    for inc in active:
+        _decorate(inc, snapshot)
         row = snapshot.get(inc["node"])
         if not row:
             continue
-        _decorate(inc, snapshot)
         if inc["state"] == "unknown":
             row["unknown_incidents"] += 1
             if row["liveness"] == "live":
@@ -249,6 +258,23 @@ def fleet(conn, now: float | None = None, replay: bool = False) -> list[dict]:
             row["state"] = "critical" if row["worst_severity"] >= 4 else "degraded"
     order = {"dead": 0, "unknown": 1, "critical": 2, "degraded": 3, "stale": 4, "incomplete": 5, "ok": 6}
     return sorted(snapshot.values(), key=lambda r: (order[r["state"]], -r["open_incidents"], r["node"]))
+
+
+def _enrich(conn, rows, snapshot, now, replay):
+    _network_findings(conn, rows, snapshot, now)
+    has_notes = triage.enabled(conn)
+    for inc in rows:
+        # In a replay, only acknowledgements made by then count.
+        inc["acknowledged"] = has_notes and triage.acknowledged(conn, inc["uid"], until=now if replay else None)
+
+
+def replay_marks(conn, now=None):
+    """Same first page as the 24-hour feed. The slider only needs four fields."""
+    now = time.time() if now is None else now
+    since = now - 86400
+    rows = _selected(conn, since, now, limit=201, summary=True)
+    return {"incidents": [dict(node=i["node"], signal=i["signal"], opened_ts=i["opened_ts"],
+                               severity_rank=_rank(i["severity"])) for i in rows[:200]]}
 
 
 def incidents_feed(
@@ -268,13 +294,10 @@ def incidents_feed(
     snapshot = _snapshot(conn, now, replay)
     rows = _selected(conn, since, now, node, scope, limit + 1, min_severity, offset)
     out = [_decorate(i, snapshot) for i in rows[:limit]]
-    _network_findings(conn, out, snapshot, now)
+    _enrich(conn, out, snapshot, now, replay)
     counts = {"total": len(out), "ongoing": 0, "unknown": 0, "closed": 0}
-    has_notes = triage.enabled(conn)
     for inc in out:
         counts[inc["state"]] += 1
-        # In a replay, only acknowledgements made by then count.
-        inc["acknowledged"] = has_notes and triage.acknowledged(conn, inc["uid"], until=now if replay else None)
     return {
         "since": since,
         "until": now,
@@ -291,9 +314,14 @@ def overview(conn, now=None, replay=False):
     `replay` marks `now` as a moment in the past (the dashboard's time travel): nodes, evidence
     and acknowledgements that arrived later are left out, so the view is what the hub had then."""
     now = time.time() if now is None else now
-    items = incidents_feed(conn, now=now, scope="active", limit=2000, replay=replay)
+    snapshot = _snapshot(conn, now, replay)
+    active = _selected(conn, 0, now, scope="active", summary=True)
+    fleet_rows = _fleet(snapshot, active)
+    # Counts include the entire fleet even when the problem list is truncated.
+    items = active[:2000]
+    _enrich(conn, items, snapshot, now, replay)
     groups = []
-    for group in analyze.problems(items["incidents"]):
+    for group in analyze.problems(items):
         root = group["root"]
         members = group["members"]
         samples = query.load_incident_samples(conn, root["uid"], root["node"])
@@ -346,10 +374,10 @@ def overview(conn, now=None, replay=False):
         ]
     return {
         "problems": groups,
-        "fleet": fleet(conn, now, replay),
+        "fleet": fleet_rows,
         "orphan_samples": query.orphan_stats(conn, now)[0],
         "recurring": recurring,
-        "truncated": items["truncated"],
+        "truncated": len(active) > len(items),
         "until": now,
     }
 
@@ -664,7 +692,7 @@ def prometheus(conn, now: float | None = None) -> str:
 
 # ---------- dashboard ----------
 
-def dashboard_html() -> str:
+def dashboard_html(*, versioned: bool = False) -> str:
     """The dashboard is a static asset, not a string constant in this module.
 
     It used to be 1612 lines of embedded HTML/CSS/JS -- 59% of this file, with no syntax
@@ -676,10 +704,19 @@ def dashboard_html() -> str:
     failure looks like a working page until you read the words."""
     try:
         from importlib import resources
-        return (resources.files("smokemon") / "static" / "dashboard.html").read_text("utf-8")
-    except (OSError, ModuleNotFoundError, AttributeError):
+        page = (resources.files("smokemon") / "static" / "dashboard.html").read_text("utf-8")
+    except (OSError, KeyError, ModuleNotFoundError, AttributeError):
         return ("<!doctype html><meta charset=utf-8><title>smokemon</title>"
                 "<p>dashboard.html is missing from this install.")
+    if versioned:
+        try:
+            version, files = _dashboard_bundle()
+        except (OSError, KeyError, ModuleNotFoundError, AttributeError):
+            return page  # A partial install can still serve the legacy URLs.
+        # A path prefix survives the modules' relative imports, including ../vendor/.
+        page = re.sub(r'="/static/([^"]+)"',
+                      lambda m: f'="/static/{version}/{m[1]}"' if m[1] in files else m[0], page)
+    return page
 
 
 # The page loads its own script and styles from /static/ and talks only to this hub, so nothing
@@ -710,6 +747,40 @@ def static_asset(name: str) -> tuple[bytes, str] | None:
     except (OSError, KeyError, ModuleNotFoundError, AttributeError):
         return None
     return data, _STATIC_TYPES[name[name.rindex("."):]]
+
+
+@cache
+def _dashboard_bundle() -> tuple[str, dict[str, bytes]]:
+    """Freeze the served code and its content version together for this hub process."""
+    import hashlib
+    from importlib import resources
+
+    root = resources.files("smokemon") / "static"
+    files = {}
+    for folder in ("", "js", "vendor"):
+        directory = root / folder if folder else root
+        for item in directory.iterdir():
+            path = f"{folder}/{item.name}" if folder else item.name
+            if path.endswith((".mjs", ".css")) and _STATIC_NAME.fullmatch(path) and item.is_file():
+                files[path] = item.read_bytes()
+    digest = hashlib.sha256()
+    for name, body in sorted(files.items()):
+        digest.update(name.encode("ascii") + b"\0")
+        digest.update(len(body).to_bytes(8, "big"))
+        digest.update(body)
+    return "v-" + digest.hexdigest()[:20], files
+
+
+def dashboard_asset(name: str) -> tuple[bytes, str, bool] | None:
+    """Only mark exact content-addressed paths immutable. Fonts retain their own TTL."""
+    if name.startswith("v-") and "/" in name:
+        version, _, path = name.partition("/")
+        current_version, files = _dashboard_bundle()
+        if version != current_version or path not in files:
+            return None
+        return files[path], _STATIC_TYPES[path[path.rindex("."):]], True
+    asset = static_asset(name)
+    return (*asset, False) if asset else None
 
 
 def esc(v) -> str:

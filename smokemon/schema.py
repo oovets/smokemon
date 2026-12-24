@@ -122,6 +122,10 @@ def _hub_ddl() -> str:
     # every row for one uid, without a node filter, so the existing (node, signal, ts) index
     # does not help.
     parts.append("CREATE INDEX IF NOT EXISTS ix_incidents_uid_ts ON incidents(uid, ts);")
+    # Live summaries seek the first and last transitions in the sender's order.
+    # A flapping incident can accumulate thousands of rows with the same UID.
+    parts.append("CREATE INDEX IF NOT EXISTS ix_incidents_uid_node_source "
+                 "ON incidents(uid,node,coalesce(src_id,id));")
     # A compact receipt survives deletion of a payload. A contiguous stream of retired rows
     # needs one interval per table and source, not a tombstone per sample.
     parts.append("CREATE TABLE IF NOT EXISTS ship_retired ("
